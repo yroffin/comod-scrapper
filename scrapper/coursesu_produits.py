@@ -45,7 +45,7 @@ BASE = "https://www.coursesu.com"
 MAGASIN_SLUG = "drive-superu-foo"
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-PAUSE_S = 2.0          # pause minimale entre deux requêtes
+PAUSE_S = 0.5          # pause minimale entre deux requêtes (spec : ≥ 500 ms)
 TIMEOUT_S = 30         # délai par requête
 PAGES_MAX = 20         # garde-fou par rayon
 PAR_PAGE = 18          # produits par page rayon

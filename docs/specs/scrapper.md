@@ -95,7 +95,7 @@ est `.product-tile` à l'intérieur, ou le `li` lui-même à défaut.
 
 ## Contraintes et comportement réseau
 
-- **Politesse** : au moins 2 s entre deux requêtes HTTP.
+- **Politesse** : au moins 500 ms entre deux requêtes HTTP.
   Délai de 30 s par requête. Au plus 20 pages par rayon.
 - **robots.txt** : seules les URL `/<slug-magasin>`, `/c/<rayon>` et
   `?page=N` sont appelées. Les endpoints `/on/demandware.store/…`,

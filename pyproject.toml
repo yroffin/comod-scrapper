@@ -1,0 +1,38 @@
+[tool.importlinter]
+root_package = "scrapper"
+include_external_packages = true
+
+# Règle de dépendance (ADR 0003), appliquée dans chaque fonctionnalité
+[[tool.importlinter.contracts]]
+name = "Couches Clean Architecture"
+type = "layers"
+containers = ["scrapper.scan"]
+layers = ["infrastructure", "application", "domain"]
+
+# Le domaine n'importe aucun framework ni aucune I/O
+[[tool.importlinter.contracts]]
+name = "Domaine sans framework"
+type = "forbidden"
+source_modules = ["scrapper.scan.domain"]
+forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "httpx", "requests"]
+
+# Les fonctionnalités ne s'importent pas entre elles
+[[tool.importlinter.contracts]]
+name = "Fonctionnalités indépendantes"
+type = "independence"
+modules = ["scrapper.scan"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "N", "SIM", "RET", "C90", "PL", "UP"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 10
+max-statements = 30
+max-returns = 4
+
+[tool.mypy]
+strict = true

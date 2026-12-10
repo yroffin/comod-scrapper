@@ -104,17 +104,24 @@ class PrixEnMemoire:
             ]
         )
 
+    def references_source(self, store_id: str) -> set[str]:
+        return {
+            r.source_ref
+            for r in self.releves
+            if r.store_id == store_id and r.source_ref
+        }
+
 
 class CollectesEnMemoire:
-    def __init__(self, categories: CategoriesEnMemoire) -> None:
-        self._categories = categories
+    def __init__(self, magasins: MagasinsEnMemoire) -> None:
+        self._magasins = magasins
         self.collectes: dict[CollecteId, Collecte] = {}
 
-    def demarrer(self, slug_categorie: str, debut: datetime) -> CollecteId:
-        if self._categories.get(slug_categorie) is None:
-            raise ReferenceInconnue("catégorie", slug_categorie)
+    def demarrer(self, store_id: str, debut: datetime) -> CollecteId:
+        if store_id not in self._magasins.magasins:
+            raise ReferenceInconnue("magasin", store_id)
         id = CollecteId(f"c{len(self.collectes)}")
-        self.collectes[id] = Collecte(id, slug_categorie, debut)
+        self.collectes[id] = Collecte(id, store_id, debut)
         return id
 
     def terminer(

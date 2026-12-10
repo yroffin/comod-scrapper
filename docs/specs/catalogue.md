@@ -1,10 +1,11 @@
-# Spec — Catalogue Super U : accès aux données (fonctionnalité `catalogue`)
+# Spec — Catalogue Super U : données et import Open Prices (fonctionnalité `catalogue`)
 
 ## Rôle
 
 Donner à l'application un accès typé aux données du catalogue stockées dans
 PocketBase (magasins, catégories, produits, relevés de prix, collectes),
-sans que le reste du code connaisse PocketBase.
+sans que le reste du code connaisse PocketBase, et alimenter ces données
+depuis Open Prices (commande `scrapper-import`, ADR 0007).
 
 ## Emplacement
 
@@ -12,10 +13,14 @@ Fonctionnalité `src/scrapper/catalogue/` (ADR 0003) :
 
 - `domain/` : entités, valeurs, ports (Protocol), erreurs, arborescence des
   catégories (`arborescence.py`), produits avec leur dernier prix
-  (`produits.py`).
+  (`produits.py`), source de prix externe et règles d'import (`source.py`).
 - `application/` : cas d'usage.
 - `infrastructure/pocketbase/` : adaptateurs qui implémentent les ports
   (`client`, `conversions`, `depots`, `config`, `erreurs`, `fabrique`).
+- `infrastructure/openprices/` : client de l'API Open Prices (`client`,
+  implémente `SourceDePrix`) et lecture des réponses avec Pydantic
+  (`modeles`).
+- `infrastructure/cli.py` : commande `scrapper-import`.
 - `infrastructure/horloge.py` : horloge système.
 - `infrastructure/ui/` : pages `/catalogue` et `/catalogue/<slug>`
   (docs/specs/ui.md).
@@ -27,11 +32,11 @@ Persistance : PocketBase v0.40.6 (ADR 0005), authentification par jeton
 
 | Domaine        | Collection PocketBase  | Identité métier         |
 |----------------|------------------------|-------------------------|
-| Magasin        | courseu_stores         | `store_id`              |
-| Categorie      | courseu_categories     | `slug`                  |
-| Produit        | courseu_products       | `product_id`            |
-| ReleveDePrix   | courseu_prices         | aucune (append-only)    |
-| Collecte       | courseu_scrape_runs    | identifiant opaque      |
+| Magasin        | catalog_stores         | `store_id`              |
+| Categorie      | catalog_categories     | `slug`                  |
+| Produit        | catalog_products       | `product_id`            |
+| ReleveDePrix   | catalog_prices         | aucune (append-only)    |
+| Collecte       | catalog_scrape_runs    | identifiant opaque      |
 
 Les identifiants techniques PocketBase (`id` à 15 caractères) ne sortent pas
 de l'adaptateur. Le domaine désigne un magasin, une catégorie ou un produit
@@ -45,8 +50,9 @@ Une collecte est désignée par un `CollecteId` opaque fourni par l'adaptateur.
 - Produit : product_id, slug de catégorie (obligatoires) ; ean, nom, marque,
   url d'image, mode de prix, première vue, dernière vue.
 - ReleveDePrix : product_id, store_id, prix, date du relevé (obligatoires) ;
-  promo (texte libre), disponible, CollecteId.
-- Collecte : CollecteId, slug de la catégorie collectée, début (obligatoires) ;
+  promo (texte libre), disponible, CollecteId, référence source
+  (`source_ref` : identifiant du prix Open Prices).
+- Collecte : CollecteId, store_id du magasin importé, début (obligatoires) ;
   fin, nombre de pages, nombre de produits, statut.
 
 ### Correspondance des valeurs énumérées
@@ -122,10 +128,12 @@ PrixRepository
   plus récent du produit, quel que soit le magasin.
 - `historique(product_id, store_id) -> list[ReleveDePrix]`, du plus récent
   au plus ancien.
+- `references_source(store_id) -> set[str]` : les `source_ref` non vides
+  des relevés du magasin ; ensemble vide si le magasin est inconnu.
 
 CollecteRepository
 
-- `demarrer(slug_categorie, debut) -> CollecteId` : `ended_at` vide,
+- `demarrer(store_id, debut) -> CollecteId` : `ended_at` vide,
   statut vide côté PocketBase, `EN_COURS` côté domaine.
 - `terminer(id, fin, pages, nb_produits, statut)` : statut parmi
   `OK`, `BLOQUE`, `ERREUR` ; `EN_COURS` est refusé.
@@ -146,9 +154,10 @@ Aucune opération de suppression (cohérent avec `deleteRule = null`).
 
 DemarrerCollecte (`catalogue/application/`)
 
-- Reçoit `CollecteRepository`, `CategorieRepository` et une `Horloge`.
+- Reçoit `CollecteRepository`, `MagasinRepository` et une `Horloge`.
+  Appel : `(store_id) -> CollecteId`.
 - Une seule collecte peut être en cours à la fois.
-- La catégorie est vérifiée en premier : inconnue, `ReferenceInconnue` est
+- Le magasin est vérifié en premier : inconnu, `ReferenceInconnue` est
   levée et rien n'est modifié (aucune orpheline abandonnée).
 - Au démarrage, toute collecte sans `ended_at` est considérée comme
   orpheline (arrêt brutal du scraper) : elle est abandonnée avec
@@ -205,6 +214,91 @@ ListerProduitsDeCategorie (`catalogue/application/`)
 - `trouver(arborescence, slug)` : le nœud d'une catégorie à n'importe quel
   niveau ; `None` si elle est absente.
 
+## Import Open Prices
+
+Source : API publique Open Prices (`https://prices.openfoodfacts.org/api/v1`),
+lecture seule, sans authentification ; données sous licence ODbL (ADR 0007).
+
+### Commande `scrapper-import`
+
+```
+scrapper-import --magasin ID [--magasin ID ...] [--depuis AAAA-MM-JJ]
+scrapper-import --lister-magasins [--marque "Super U"] [--ville TEXTE]
+```
+
+| Option | Défaut | Effet |
+|---|---|---|
+| `--magasin ID` (répétable) | — | `location_id` Open Prices à importer ; obligatoire hors `--lister-magasins`. |
+| `--depuis AAAA-MM-JJ` | tout l'historique | Seulement les prix datés de ce jour ou après. |
+| `--lister-magasins` | faux | Affiche `id<TAB>nom<TAB>ville<TAB>nb prix` des lieux de la marque, du plus fourni au moins fourni ; n'appelle pas PocketBase. |
+| `--marque` | `Super U` | Marque OSM des lieux listés. |
+| `--ville TEXTE` | — | Lieux dont la ville contient ce texte. |
+
+- La connexion PocketBase se fait comme pour l'interface (`POCKETBASE_URL`,
+  `POCKETBASE_BOT_TOKEN`).
+- Suivi sur stderr préfixé par `# ` ; par magasin : prix importés, produits
+  et catégories créés, pages lues, prix ignorés par motif, erreur éventuelle.
+- Code de sortie 1 si la connexion échoue ou si au moins un magasin est en
+  erreur ; les autres magasins sont importés quand même.
+
+### ImporterPrix (`catalogue/application/importer_prix.py`)
+
+- Reçoit une `SourceDePrix`, les dépôts (`DepotsCatalogue`) et une
+  `Horloge`. Appel : `(lieu_id, depuis) -> BilanImport`.
+- Lieu inconnu de la source, ou source indisponible à sa lecture : rien
+  n'est écrit, le bilan porte l'erreur.
+- Sinon : le lieu est enregistré comme `Magasin` (store_id = id du lieu,
+  nom = `osm_name`, ville = `osm_address_city`, slug vide), puis une
+  collecte démarre (`DemarrerCollecte`).
+- Les prix sont lus page par page (100 par page, du plus ancien au plus
+  récent). Les `source_ref` déjà présents pour le magasin sont lus une fois
+  au début.
+- Prix ignorés, comptés par motif (`Motif`), dans cet ordre :
+  type autre que `PRODUCT` ou sans code-barres ; devise autre que `EUR` ;
+  prix absent ou nul après arrondi au centime ; `duplicate_of` renseigné ;
+  `source_ref` déjà présent.
+- Prix retenu :
+  - catégories : chaîne tirée de `categories_tags` (voir ci-dessous) ; seuls
+    les tags absents du dépôt sont créés ; un tag existant garde son parent ;
+  - produit : `product_id` = `ean` = code-barres ; nom de la fiche Open Food
+    Facts, sinon nom saisi avec le prix ; marque, image ; mode `A_LA_PIECE` ;
+    première vue = la plus ancienne et dernière vue = la plus récente des
+    dates connues ; un produit existant garde sa catégorie, sauf s'il est
+    `non-classe` et que le prix apporte des catégories ;
+  - relevé : prix arrondi au centime (ROUND_HALF_UP), date du prix à
+    00:00 UTC, `disponible` vrai, collecte, `source_ref` = id du prix ;
+    `promo` = « remise », suivi de ` (<type>)` et de `, prix barré X €`
+    s'ils sont connus ; vide sans remise.
+- Fin : collecte `OK` avec `pages` = pages lues et `nb_produits` = relevés
+  ajoutés. `SourceIndisponible` pendant la lecture : collecte `ERREUR`, les
+  relevés déjà ajoutés restent, le bilan porte l'erreur. Toute autre
+  exception termine la collecte en `ERREUR` puis est propagée.
+
+### Catégories (taxonomie Open Food Facts)
+
+- `categories_tags` est lue dans l'ordre, doublons retirés : chaque tag a
+  pour parent le précédent ; le dernier est la catégorie du produit.
+- Slug = le tag tel quel (`en:meat-analogues`) ; nom = le tag sans préfixe
+  de langue, tirets remplacés par des espaces (`meat analogues`).
+- Sans tag : catégorie racine `non-classe` (« Non classé »).
+- Limite connue : Open Food Facts ne garantit pas que `categories_tags` va
+  du plus général au plus précis (ex. `en:groceries` en dernier) ; certains
+  produits sont donc rangés dans une catégorie trop large.
+
+### Client Open Prices (`infrastructure/openprices/client.py`)
+
+- `GET /locations/<id>` (404 : lieu inconnu), `GET /locations?osm_brand=…
+  &osm_address_city__like=…&order_by=-price_count`, `GET /prices?
+  location_id=…&order_by=date&date__gte=…`, pages de 100 (`page`, `size`)
+  jusqu'à `pages`.
+- User-Agent `comod-scrapper/<version>`, sans donnée personnelle.
+- Au moins 500 ms entre deux requêtes ; délai de 30 s par requête.
+- Réponse 429, 5xx ou erreur réseau : nouvelles tentatives après 2, 4 puis
+  8 s ; ensuite `SourceIndisponible`. Autre erreur HTTP, JSON illisible ou
+  réponse non conforme : `SourceIndisponible`.
+- `SourceIndisponible` est une erreur du domaine (`domain/source.py`) : le
+  cas d'usage la traite sans connaître le client HTTP.
+
 ## Règles de comportement
 
 - `enregistrer(produit)` sur un produit existant conserve sa `première vue`
@@ -216,8 +310,8 @@ ListerProduitsDeCategorie (`catalogue/application/`)
   - catégorie d'un produit ;
   - produit, magasin et collecte (si renseignée) d'un relevé de prix ;
   - parent d'une catégorie ;
-  - catégorie d'une collecte (une catégorie doit être enregistrée avant
-    d'être collectée).
+  - magasin d'une collecte (un magasin doit être enregistré avant d'être
+    importé).
 - Une collecte est `EN_COURS` tant que `ended_at` est vide. Une collecte
   terminée (`ended_at` rempli) sans `status` lève `DonneeInvalide`.
 - PocketBase n'a pas de nombre vide (0) ni de booléen vide (false). Les
@@ -247,7 +341,7 @@ ListerProduitsDeCategorie (`catalogue/application/`)
 ## Connexion et sécurité (ADR 0002, ADR 0006)
 
 - L'adaptateur s'authentifie avec un jeton « impersonate » d'un
-  enregistrement de la collection `courseu_bots`. Il porte les droits du bot,
+  enregistrement de la collection `catalog_bots`. Il porte les droits du bot,
   pas ceux d'un superutilisateur.
 - URL et jeton sont lus depuis les variables d'environnement
   `POCKETBASE_URL` et `POCKETBASE_BOT_TOKEN`, déclarées dans `.env.example`.
@@ -262,7 +356,7 @@ ListerProduitsDeCategorie (`catalogue/application/`)
      au serveur ;
   2. expiré : `JetonExpire`, dont le message donne la date d'expiration
      (UTC), sans appel au serveur ;
-  3. `POST /api/collections/courseu_bots/auth-refresh` : 401 ou 403 (révoqué,
+  3. `POST /api/collections/catalog_bots/auth-refresh` : 401 ou 403 (révoqué,
      signé par une autre instance, jeton d'une autre collection) :
      `JetonRefuse` ; injoignable ou 5xx : `DepotIndisponible`. Le jeton
      renvoyé par le serveur n'est pas utilisé.
@@ -281,13 +375,13 @@ ListerProduitsDeCategorie (`catalogue/application/`)
 - Génération (superutilisateur, durée en secondes, ici un an) :
 
   ```
-  POST /api/collections/courseu_bots/impersonate/<id du bot>
+  POST /api/collections/catalog_bots/impersonate/<id du bot>
   Authorization: <jeton superutilisateur>
   {"duration": 31536000}
   ```
 
   La réponse contient `token`, à placer dans `POCKETBASE_BOT_TOKEN`.
-- La collection `courseu_bots` est hors périmètre (créée et administrée
+- La collection `catalog_bots` est hors périmètre (créée et administrée
   hors de ce dépôt).
 
 ## Critères d'acceptation
@@ -326,7 +420,7 @@ ListerProduitsDeCategorie (`catalogue/application/`)
 
 ### Collectes
 
-- QUAND on démarre une collecte sur une catégorie inconnue, ALORS
+- QUAND on démarre une collecte sur un magasin inconnu, ALORS
   `ReferenceInconnue` est levée et aucune collecte n'est créée.
 - QUAND on démarre une collecte, ALORS `en_cours` la renvoie avec le statut
   `EN_COURS`.
@@ -400,15 +494,43 @@ Tests d'intégration :
 - QUAND le jeton est celui d'un superutilisateur, ou signé par une autre
   instance, ALORS `connecter` lève `JetonRefuse`.
 
+### Import Open Prices
+
+- QUAND on importe un magasin, ALORS chaque prix de type PRODUCT en EUR
+  donne un relevé avec `product_id` = EAN, `store_id` = id du lieu, la date
+  du prix à 00:00 UTC et `source_ref` = id du prix.
+- QUAND on rejoue le même import, ALORS aucun relevé n'est ajouté et tous
+  les prix sont comptés « déjà présent ».
+- QUAND un prix est de type CATEGORY, en devise autre que EUR, à 0, ou
+  marqué `duplicate_of`, ALORS il n'est pas importé et il est compté dans
+  son motif.
+- QUAND `categories_tags` vaut `[a, b, c]`, ALORS les catégories a, b
+  (parent a) et c (parent b) existent et le produit est rangé dans c.
+- QUAND un produit n'a pas de catégorie, ALORS il est rangé dans
+  `non-classe`.
+- QUAND un prix est en remise avec un prix barré, ALORS `promo` contient
+  « remise » et le prix barré.
+- QUAND l'API répond 429 puis 200, ALORS la lecture continue sans erreur.
+- QUAND un lieu est inconnu d'Open Prices, ALORS rien n'est écrit et le
+  bilan est en erreur (code de sortie 1).
+- QUAND la source tombe en panne pendant l'import, ALORS la collecte finit
+  en `ERREUR` et les relevés déjà ajoutés restent.
+- QUAND deux requêtes se suivent, ALORS elles sont espacées d'au moins
+  500 ms.
+- QUAND on lance `--lister-magasins`, ALORS PocketBase n'est pas appelé.
+- QUAND deux relevés n'ont pas de `source_ref`, ALORS les deux sont
+  acceptés ; deux relevés avec le même `source_ref` : `EcritureRefusee`.
+
 ## Tests
 
 - Les cas d'usage sont testés avec des fakes en mémoire qui implémentent les
-  ports (`tests/catalogue/`). Conversions et client HTTP sont testés sans
-  réseau.
+  ports (`tests/catalogue/`). Conversions et clients HTTP sont testés sans
+  réseau ; le client Open Prices rejoue des réponses enregistrées depuis
+  l'API (`tests/catalogue/openprices/reponses/`).
 - Les adaptateurs sont testés contre une instance PocketBase 0.40.6 locale
   (docker, `tests/catalogue/integration/Dockerfile`), avec les collections
   importées depuis le schéma ci-dessous. La fixture crée un superutilisateur,
-  une collection `courseu_bots` minimale et un bot, avec des mots de passe
+  une collection `catalog_bots` minimale et un bot, avec des mots de passe
   générés au lancement (ADR 0002), puis un jeton impersonate d'une heure pour
   le bot ; elle vide les collections avant chaque test.
   Ces tests sont marqués `@pytest.mark.integration`, exclus du pre-commit, et
@@ -416,7 +538,10 @@ Tests d'intégration :
 
 ## Hors périmètre
 
-- Transformation des données scrapées vers ce modèle (mapping) : spec à venir.
+- Prix sans code-barres (type CATEGORY, fruits et légumes au poids) et prix
+  au kilo.
+- Noms de catégories traduits (taxonomie Open Food Facts en français).
+- Contribution de prix vers Open Prices ; planification des imports.
 - Écrans d'historique des prix, de comparaison entre magasins et de
   consultation des collectes (les catégories sont affichées par
   `/catalogue`, les produits d'une catégorie et leur dernier prix par
@@ -427,8 +552,10 @@ Tests d'intégration :
 ## Points tranchés
 
 - `slug` (catégories) et `product_id` (produits) sont obligatoires.
-- La catégorie d'un produit et celle d'une collecte sont des relations
-  obligatoires vers `courseu_categories`.
+- La catégorie d'un produit est une relation obligatoire vers
+  `catalog_categories`. Une collecte est rattachée à un magasin (`store`,
+  relation vers `catalog_stores`, facultative dans PocketBase, obligatoire
+  dans le domaine).
 - L'état « en cours » d'une collecte se déduit d'un `ended_at` vide ;
   pas de valeur dédiée dans `status`.
 - Une seule collecte à la fois ; les collectes orphelines sont abandonnées
@@ -436,9 +563,11 @@ Tests d'intégration :
 - Le mode de prix (à la pièce / au kilo) est une propriété du produit,
   pas du relevé de prix.
 - Produit, magasin, prix et date sont obligatoires sur un relevé ;
-  début et catégorie sont obligatoires sur une collecte.
+  début et magasin sont obligatoires sur une collecte.
 - L'historique des prix s'appuie sur l'index (product, store, scraped_at).
-- Pas d'unicité sur les relevés : les doublons sont acceptés.
+- Pas d'unicité sur les relevés, sauf `source_ref` : index unique quand il
+  n'est pas vide (`WHERE source_ref != ''`). Les relevés sans référence
+  peuvent être en double.
 - Les relations sont considérées comme à valeur unique ; le réglage
   `maxSelect` de PocketBase n'est pas modifié.
 
@@ -455,6 +584,7 @@ Aucun.
 - ADR 0003 : règle de dépendance (Clean Architecture)
 - ADR 0005 : persistance PocketBase
 - ADR 0006 : authentification PocketBase par jeton
+- ADR 0007 : Open Prices remplace le scraping coursesu
 
 ## Modèle de données (export PocketBase)
 
@@ -465,12 +595,12 @@ Schéma des collections, importé tel quel par les tests d'intégration
 [
   {
     "id": "pbc_3053279671",
-    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "listRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "viewRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "createRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "updateRule": "@request.auth.collectionName = \"catalog_bots\"",
     "deleteRule": null,
-    "name": "courseu_categories",
+    "name": "catalog_categories",
     "type": "base",
     "fields": [
       {
@@ -554,18 +684,18 @@ Schéma des collections, importé tel quel par les tests d'intégration
       }
     ],
     "indexes": [
-      "CREATE UNIQUE INDEX `idx_6k3xmalgll` ON `courseu_categories` (`slug`)"
+      "CREATE UNIQUE INDEX `idx_6k3xmalgll` ON `catalog_categories` (`slug`)"
     ],
     "system": false
   },
   {
     "id": "pbc_1516667967",
-    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "listRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "viewRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "createRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "updateRule": "@request.auth.collectionName = \"catalog_bots\"",
     "deleteRule": null,
-    "name": "courseu_prices",
+    "name": "catalog_prices",
     "type": "base",
     "fields": [
       {
@@ -676,6 +806,21 @@ Schéma des collections, importé tel quel par les tests d'intégration
         "type": "relation"
       },
       {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1167801314",
+        "max": 0,
+        "min": 0,
+        "name": "source_ref",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
         "hidden": false,
         "id": "autodate2990389176",
         "name": "created",
@@ -697,18 +842,19 @@ Schéma des collections, importé tel quel par les tests d'intégration
       }
     ],
     "indexes": [
-      "CREATE INDEX `idx_9id1sl0nh6` ON `courseu_prices` (\n  `product`,\n  `store`,\n  `scraped_at`\n)"
+      "CREATE INDEX `idx_9id1sl0nh6` ON `catalog_prices` (\n  `product`,\n  `store`,\n  `scraped_at`\n)",
+      "CREATE UNIQUE INDEX `idx_dhz0bzmu8v` ON `catalog_prices` (`source_ref`) WHERE `source_ref` != ''"
     ],
     "system": false
   },
   {
     "id": "pbc_1506505226",
-    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "listRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "viewRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "createRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "updateRule": "@request.auth.collectionName = \"catalog_bots\"",
     "deleteRule": null,
-    "name": "courseu_products",
+    "name": "catalog_products",
     "type": "base",
     "fields": [
       {
@@ -873,19 +1019,19 @@ Schéma des collections, importé tel quel par les tests d'intégration
       }
     ],
     "indexes": [
-      "CREATE UNIQUE INDEX `idx_xy4vtv62rq` ON `courseu_products` (`product_id`)",
-      "CREATE INDEX `idx_2ywqsip692` ON `courseu_products` (`ean`)"
+      "CREATE UNIQUE INDEX `idx_xy4vtv62rq` ON `catalog_products` (`product_id`)",
+      "CREATE INDEX `idx_2ywqsip692` ON `catalog_products` (`ean`)"
     ],
     "system": false
   },
   {
     "id": "pbc_1292632730",
-    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "listRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "viewRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "createRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "updateRule": "@request.auth.collectionName = \"catalog_bots\"",
     "deleteRule": null,
-    "name": "courseu_scrape_runs",
+    "name": "catalog_scrape_runs",
     "type": "base",
     "fields": [
       {
@@ -971,15 +1117,15 @@ Schéma des collections, importé tel quel par les tests d'intégration
       },
       {
         "cascadeDelete": false,
-        "collectionId": "pbc_3053279671",
+        "collectionId": "pbc_1504587269",
         "help": "",
         "hidden": false,
-        "id": "relation105650625",
+        "id": "relation4283914359",
         "maxSelect": 0,
         "minSelect": 0,
-        "name": "category",
+        "name": "store",
         "presentable": false,
-        "required": true,
+        "required": false,
         "system": false,
         "type": "relation"
       },
@@ -1009,12 +1155,12 @@ Schéma des collections, importé tel quel par les tests d'intégration
   },
   {
     "id": "pbc_1504587269",
-    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
-    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "listRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "viewRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "createRule": "@request.auth.collectionName = \"catalog_bots\"",
+    "updateRule": "@request.auth.collectionName = \"catalog_bots\"",
     "deleteRule": null,
-    "name": "courseu_stores",
+    "name": "catalog_stores",
     "type": "base",
     "fields": [
       {
@@ -1114,7 +1260,7 @@ Schéma des collections, importé tel quel par les tests d'intégration
       }
     ],
     "indexes": [
-      "CREATE UNIQUE INDEX `idx_y1tzn31aqj` ON `courseu_stores` (`store_id`)"
+      "CREATE UNIQUE INDEX `idx_y1tzn31aqj` ON `catalog_stores` (`store_id`)"
     ],
     "system": false
   }

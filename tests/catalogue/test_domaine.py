@@ -59,7 +59,7 @@ def test_dates_utc_avec_fuseau_obligatoires(date: datetime) -> None:
     with pytest.raises(ValeurInvalide, match="UTC"):
         releve("1", date)
     with pytest.raises(ValeurInvalide):
-        Collecte(CollecteId("c"), "sucre", date)
+        Collecte(CollecteId("c"), "s1", date)
 
 
 def test_une_collecte_ne_se_termine_pas_en_cours() -> None:

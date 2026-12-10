@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from scrapper.catalogue.domain.modeles import (
     Produit,
     ReleveDePrix,
 )
+from scrapper.catalogue.infrastructure.pocketbase.erreurs import EcritureRefusee
 from scrapper.catalogue.infrastructure.pocketbase.fabrique import DepotsPocketBase
 from tests.catalogue.fakes import T0
 from tests.catalogue.integration.conftest import InstancePocketBase
@@ -26,7 +28,7 @@ def preparer(depots: DepotsPocketBase) -> CollecteId:
     depots.categories.enregistrer(Categorie("sucre"))
     depots.produits.enregistrer(Produit("p1", "sucre"))
     depots.magasins.enregistrer(Magasin("s1"))
-    return depots.collectes.demarrer("sucre", T0)
+    return depots.collectes.demarrer("s1", T0)
 
 
 def releve(
@@ -91,7 +93,7 @@ def test_reference_inconnue_aucun_releve_cree(
     )
     with pytest.raises(ReferenceInconnue):
         depots.prix.ajouter(r)
-    assert pocketbase.compter("courseu_prices") == 0
+    assert pocketbase.compter("catalog_prices") == 0
 
 
 def test_lecture_sur_reference_inconnue(depots: DepotsPocketBase) -> None:
@@ -112,3 +114,23 @@ def test_dernier_tous_magasins_sans_releve(depots: DepotsPocketBase) -> None:
     preparer(depots)
     assert depots.prix.dernier_tous_magasins("p1") is None
     assert depots.prix.dernier_tous_magasins("inconnu") is None
+
+
+def test_source_ref_relue_et_listee_par_magasin(depots: DepotsPocketBase) -> None:
+    preparer(depots)
+    depots.magasins.enregistrer(Magasin("s2"))
+    avec_ref = replace(releve("1.50"), source_ref="336261")
+    depots.prix.ajouter(avec_ref)
+    depots.prix.ajouter(releve("1.60", minutes=1))  # sans référence
+    depots.prix.ajouter(releve("1.70", minutes=2))  # sans référence : pas de conflit
+    assert depots.prix.historique("p1", "s1")[-1] == avec_ref
+    assert depots.prix.references_source("s1") == {"336261"}
+    assert depots.prix.references_source("s2") == set()
+    assert depots.prix.references_source("inconnu") == set()
+
+
+def test_source_ref_unique(depots: DepotsPocketBase) -> None:
+    preparer(depots)
+    depots.prix.ajouter(replace(releve("1.50"), source_ref="1"))
+    with pytest.raises(EcritureRefusee):
+        depots.prix.ajouter(replace(releve("1.60"), source_ref="1"))

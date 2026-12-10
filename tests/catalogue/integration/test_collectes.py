@@ -9,7 +9,7 @@ import pytest
 
 from scrapper.catalogue.application.demarrer_collecte import DemarrerCollecte
 from scrapper.catalogue.domain.erreurs import ReferenceInconnue, TransitionInvalide
-from scrapper.catalogue.domain.modeles import Categorie, StatutCollecte
+from scrapper.catalogue.domain.modeles import Magasin, StatutCollecte
 from scrapper.catalogue.infrastructure.pocketbase.config import ConfigPocketBase
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
     ConfigurationManquante,
@@ -28,17 +28,17 @@ from tests.catalogue.jetons import jeton_factice
 pytestmark = pytest.mark.integration
 
 
-def test_categorie_inconnue_aucune_collecte(
+def test_magasin_inconnu_aucune_collecte(
     depots: DepotsPocketBase, pocketbase: InstancePocketBase
 ) -> None:
     with pytest.raises(ReferenceInconnue):
         depots.collectes.demarrer("inconnue", T0)
-    assert pocketbase.compter("courseu_scrape_runs") == 0
+    assert pocketbase.compter("catalog_scrape_runs") == 0
 
 
 def test_demarrer_puis_terminer(depots: DepotsPocketBase) -> None:
-    depots.categories.enregistrer(Categorie("sucre"))
-    id = depots.collectes.demarrer("sucre", T0)
+    depots.magasins.enregistrer(Magasin("s1"))
+    id = depots.collectes.demarrer("s1", T0)
     en_cours = depots.collectes.en_cours()
     assert en_cours is not None
     assert (en_cours.id, en_cours.statut, en_cours.debut) == (
@@ -59,8 +59,8 @@ def test_demarrer_puis_terminer(depots: DepotsPocketBase) -> None:
 
 
 def test_terminer_en_cours_refuse_sans_modification(depots: DepotsPocketBase) -> None:
-    depots.categories.enregistrer(Categorie("sucre"))
-    id = depots.collectes.demarrer("sucre", T0)
+    depots.magasins.enregistrer(Magasin("s1"))
+    id = depots.collectes.demarrer("s1", T0)
     with pytest.raises(TransitionInvalide):
         depots.collectes.terminer(id, T0, 1, 1, StatutCollecte.EN_COURS)
     en_cours = depots.collectes.en_cours()
@@ -73,11 +73,11 @@ def test_terminer_en_cours_refuse_sans_modification(depots: DepotsPocketBase) ->
 
 
 def test_orpheline_abandonnee_au_demarrage(depots: DepotsPocketBase) -> None:
-    depots.categories.enregistrer(Categorie("sucre"))
-    depots.categories.enregistrer(Categorie("bio"))
-    ancienne = depots.collectes.demarrer("bio", T0 - timedelta(hours=2))
+    depots.magasins.enregistrer(Magasin("s1"))
+    depots.magasins.enregistrer(Magasin("s2"))
+    ancienne = depots.collectes.demarrer("s2", T0 - timedelta(hours=2))
     horloge = HorlogeFixe(T0)
-    nouvelle = DemarrerCollecte(depots.collectes, depots.categories, horloge)("sucre")
+    nouvelle = DemarrerCollecte(depots.collectes, depots.magasins, horloge)("s1")
 
     assert [c.id for c in depots.collectes.non_terminees()] == [nouvelle]
     recentes = {c.id: c for c in depots.collectes.recentes(10)}
@@ -87,8 +87,8 @@ def test_orpheline_abandonnee_au_demarrage(depots: DepotsPocketBase) -> None:
 
 
 def test_collecte_abandonnee_compteurs_vides(depots: DepotsPocketBase) -> None:
-    depots.categories.enregistrer(Categorie("sucre"))
-    id = depots.collectes.demarrer("sucre", T0)
+    depots.magasins.enregistrer(Magasin("s1"))
+    id = depots.collectes.demarrer("s1", T0)
     depots.collectes.abandonner(id, T0 + timedelta(minutes=1))
     c = depots.collectes.derniere_terminee()
     assert c is not None
@@ -98,10 +98,8 @@ def test_collecte_abandonnee_compteurs_vides(depots: DepotsPocketBase) -> None:
 def test_recentes_de_la_plus_recente_a_la_plus_ancienne(
     depots: DepotsPocketBase,
 ) -> None:
-    depots.categories.enregistrer(Categorie("sucre"))
-    ids = [
-        depots.collectes.demarrer("sucre", T0 + timedelta(minutes=i)) for i in range(3)
-    ]
+    depots.magasins.enregistrer(Magasin("s1"))
+    ids = [depots.collectes.demarrer("s1", T0 + timedelta(minutes=i)) for i in range(3)]
     assert [c.id for c in depots.collectes.recentes(2)] == [ids[2], ids[1]]
     en_cours = depots.collectes.en_cours()
     assert en_cours is not None

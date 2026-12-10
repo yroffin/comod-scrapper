@@ -39,11 +39,11 @@ from scrapper.catalogue.infrastructure.pocketbase.conversions import (
 )
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import DonneeInvalide
 
-MAGASINS = "courseu_stores"
-CATEGORIES = "courseu_categories"
-PRODUITS = "courseu_products"
-PRIX = "courseu_prices"
-COLLECTES = "courseu_scrape_runs"
+MAGASINS = "catalog_stores"
+CATEGORIES = "catalog_categories"
+PRODUITS = "catalog_products"
+PRIX = "catalog_prices"
+COLLECTES = "catalog_scrape_runs"
 
 ID_POCKETBASE = re.compile(r"[a-z0-9]{15}")
 PLUS_RECENT_RELEVE = "-scraped_at,-created"
@@ -176,6 +176,7 @@ class PrixPocketBase(_DepotPocketBase):
                 "available": releve.disponible,
                 "scraped_at": date_vers_pb(releve.date),
                 "run": releve.collecte or "",
+                "source_ref": releve.source_ref or "",
             },
         )
 
@@ -219,6 +220,13 @@ class PrixPocketBase(_DepotPocketBase):
         recs = self._client.lister(PRIX, filtre, PLUS_RECENT_RELEVE)
         return [releve_depuis_pb(r, product_id, store_id) for r in recs]
 
+    def references_source(self, store_id: str) -> set[str]:
+        magasin = self._trouver(MAGASINS, "store_id", store_id)
+        if magasin is None:
+            return set()
+        filtre = f'store = {litteral(magasin["id"])} && source_ref != ""'
+        return {str(r["source_ref"]) for r in self._client.lister(PRIX, filtre)}
+
 
 def _collecte_existe(client: ClientPocketBase, id: str) -> bool:
     return bool(ID_POCKETBASE.fullmatch(id)) and client.voir(COLLECTES, id) is not None
@@ -229,10 +237,10 @@ class CollectePocketBase(_DepotPocketBase):
         if not _collecte_existe(self._client, id):
             raise ReferenceInconnue("collecte", id)
 
-    def demarrer(self, slug_categorie: str, debut: datetime) -> CollecteId:
-        categorie = self._id(CATEGORIES, "slug", slug_categorie, "catégorie")
+    def demarrer(self, store_id: str, debut: datetime) -> CollecteId:
+        magasin = self._id(MAGASINS, "store_id", store_id, "magasin")
         rec = self._client.creer(
-            COLLECTES, {"category": categorie, "started_at": date_vers_pb(debut)}
+            COLLECTES, {"store": magasin, "started_at": date_vers_pb(debut)}
         )
         return CollecteId(str(rec["id"]))
 
@@ -266,19 +274,19 @@ class CollectePocketBase(_DepotPocketBase):
 
     def non_terminees(self) -> list[Collecte]:
         recs = self._client.lister(
-            COLLECTES, NON_TERMINEE, PLUS_RECENTE_COLLECTE, "category"
+            COLLECTES, NON_TERMINEE, PLUS_RECENTE_COLLECTE, "store"
         )
         return [collecte_depuis_pb(r) for r in recs]
 
     def derniere_terminee(self) -> Collecte | None:
         rec = self._client.premier(
-            COLLECTES, 'ended_at != ""', "-ended_at,-created", "category"
+            COLLECTES, 'ended_at != ""', "-ended_at,-created", "store"
         )
         return None if rec is None else collecte_depuis_pb(rec)
 
     def en_cours(self) -> Collecte | None:
         rec = self._client.premier(
-            COLLECTES, NON_TERMINEE, PLUS_RECENTE_COLLECTE, "category"
+            COLLECTES, NON_TERMINEE, PLUS_RECENTE_COLLECTE, "store"
         )
         return None if rec is None else collecte_depuis_pb(rec)
 
@@ -286,6 +294,6 @@ class CollectePocketBase(_DepotPocketBase):
         if limite <= 0:
             return []
         recs = self._client.page(
-            COLLECTES, limite, tri=PLUS_RECENTE_COLLECTE, expand="category"
+            COLLECTES, limite, tri=PLUS_RECENTE_COLLECTE, expand="store"
         )
         return [collecte_depuis_pb(r) for r in recs]

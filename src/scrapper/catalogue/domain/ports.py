@@ -61,9 +61,13 @@ class PrixRepository(Protocol):
     def historique(self, product_id: str, store_id: str) -> list[ReleveDePrix]:
         """Du plus récent au plus ancien, doublons compris."""
 
+    def references_source(self, store_id: str) -> set[str]:
+        """Les source_ref non vides des relevés du magasin."""
+
 
 class CollecteRepository(Protocol):
-    def demarrer(self, slug_categorie: str, debut: datetime) -> CollecteId: ...
+    def demarrer(self, store_id: str, debut: datetime) -> CollecteId:
+        """Le magasin doit exister."""
 
     def terminer(
         self,

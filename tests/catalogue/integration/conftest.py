@@ -5,7 +5,7 @@
   aucun secret n'est écrit dans le dépôt (ADR 0002). L'application reçoit un
   jeton « impersonate » du bot, généré par le superutilisateur.
 - Schéma importé depuis le bloc JSON de docs/specs/catalogue.md.
-- Collection `courseu_bots` minimale, créée seulement ici (hors périmètre).
+- Collection `catalog_bots` minimale, créée seulement ici (hors périmètre).
 - Collections du catalogue vidées avant chaque test.
 """
 
@@ -36,11 +36,11 @@ DUREE_JETON_S = 3600
 PAR_PAGE_TEST = 3  # petite page : « plus de produits qu'une page » avec peu de données
 # Ordre de vidage : d'abord ce qui référence les autres collections.
 COLLECTIONS = [
-    "courseu_prices",
-    "courseu_scrape_runs",
-    "courseu_products",
-    "courseu_categories",
-    "courseu_stores",
+    "catalog_prices",
+    "catalog_scrape_runs",
+    "catalog_products",
+    "catalog_categories",
+    "catalog_stores",
 ]
 
 
@@ -51,11 +51,11 @@ class InstancePocketBase:
     bot: ConfigPocketBase = field(repr=False)
 
     def creer_bot(self) -> str:
-        """Nouvel enregistrement de `courseu_bots` ; renvoie son id."""
+        """Nouvel enregistrement de `catalog_bots` ; renvoie son id."""
         mdp = secrets.token_urlsafe(24)
         r = _verifier(
             self.admin.post(
-                f"{self.url}/api/collections/courseu_bots/records",
+                f"{self.url}/api/collections/catalog_bots/records",
                 json={
                     "email": f"bot-{secrets.token_hex(4)}@test.local",
                     "password": mdp,
@@ -69,7 +69,7 @@ class InstancePocketBase:
         """Jeton impersonate (non renouvelable) du bot, par le superutilisateur."""
         r = _verifier(
             self.admin.post(
-                f"{self.url}/api/collections/courseu_bots/impersonate/{bot_id}",
+                f"{self.url}/api/collections/catalog_bots/impersonate/{bot_id}",
                 json={"duration": duree_s},
             )
         )
@@ -80,7 +80,7 @@ class InstancePocketBase:
         mdp = secrets.token_urlsafe(24)
         _verifier(
             self.admin.patch(
-                f"{self.url}/api/collections/courseu_bots/records/{bot_id}",
+                f"{self.url}/api/collections/catalog_bots/records/{bot_id}",
                 json={"password": mdp, "passwordConfirm": mdp},
             )
         )
@@ -154,7 +154,7 @@ def _preparer(url: str, conteneur: str) -> InstancePocketBase:
     _verifier(
         admin.put(f"{collections}/import", json={"collections": schema_depuis_spec()})
     )
-    _verifier(admin.post(collections, json={"name": "courseu_bots", "type": "auth"}))
+    _verifier(admin.post(collections, json={"name": "catalog_bots", "type": "auth"}))
     instance = InstancePocketBase(url, admin, ConfigPocketBase(url, ""))
     bot_id = instance.creer_bot()
     instance.bot = ConfigPocketBase(url, instance.jeton(bot_id))

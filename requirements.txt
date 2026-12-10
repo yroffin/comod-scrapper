@@ -1,4 +1,4 @@
-# Dépendances des commandes coursesu-produits et scrapper-ui (Python 3.10+), versions figées
+# Dépendances des commandes scrapper-import et scrapper-ui (Python 3.10+), versions figées
 requests==2.34.2
-beautifulsoup4==4.15.0
+pydantic==2.14.4
 nicegui==4.1.0

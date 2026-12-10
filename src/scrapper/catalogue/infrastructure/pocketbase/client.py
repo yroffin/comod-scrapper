@@ -34,7 +34,7 @@ from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
 
 Enregistrement = dict[str, Any]  # enregistrement PocketBase brut (JSON)
 
-COLLECTION_BOTS = "courseu_bots"
+COLLECTION_BOTS = "catalog_bots"
 PAR_PAGE = 500
 TIMEOUT_S = 10
 HTTP_NON_AUTORISE = 401

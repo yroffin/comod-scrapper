@@ -55,6 +55,9 @@ class PrixRepository(Protocol):
 
     def dernier(self, product_id: str, store_id: str) -> ReleveDePrix | None: ...
 
+    def dernier_tous_magasins(self, product_id: str) -> ReleveDePrix | None:
+        """Le relevé le plus récent du produit, quel que soit le magasin."""
+
     def historique(self, product_id: str, store_id: str) -> list[ReleveDePrix]:
         """Du plus récent au plus ancien, doublons compris."""
 

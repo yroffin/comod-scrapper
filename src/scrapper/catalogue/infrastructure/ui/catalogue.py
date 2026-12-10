@@ -7,6 +7,7 @@ dépliée liste tous ses descendants, avec un retrait par niveau.
 from __future__ import annotations
 
 from collections.abc import Callable
+from urllib.parse import quote
 
 from nicegui import run, ui
 
@@ -19,6 +20,12 @@ AUCUNE_CATEGORIE = "Aucune catégorie dans le catalogue."
 MARQUEUR_TABLEAU = "catalogue:categories"
 
 Ligne = dict[str, object]  # ligne de ui.table (vue d'infrastructure, ADR 0004)
+
+
+def chemin_produits(slug: str) -> str:
+    """Adresse de la page produits d'une catégorie, slug encodé pour l'URL."""
+    return f"{CHEMIN}/{quote(slug, safe='')}"
+
 
 COLONNES: list[dict[str, str]] = [
     {"name": "libelle", "label": "Catégorie", "field": "libelle", "align": "left"},
@@ -50,14 +57,16 @@ CORPS_TABLEAU = r"""
             :aria-expanded="props.expand ? 'true' : 'false'" />
     </q-td>
     <q-td v-for="col in props.cols" :key="col.name" :props="props">
-        {{ col.value }}
+        <a v-if="col.name === 'libelle'" :href="props.row.lien">{{ col.value }}</a>
+        <template v-else>{{ col.value }}</template>
     </q-td>
 </q-tr>
 <q-tr v-show="props.expand" :props="props">
     <q-td colspan="100%">
         <div v-for="d in props.row.descendants" :key="d.slug"
             :style="{ paddingLeft: (d.niveau * 1.5) + 'rem' }">
-            {{ d.libelle }} <span class="text-grey-7">({{ d.slug }})</span>
+            <a :href="d.lien">{{ d.libelle }}</a>
+            <span class="text-grey-7">({{ d.slug }})</span>
         </div>
     </q-td>
 </q-tr>
@@ -67,12 +76,18 @@ CORPS_TABLEAU = r"""
 def ligne(noeud: NoeudCategorie) -> Ligne:
     """Ligne du tableau pour une catégorie racine et ses descendants."""
     descendants = [
-        {"slug": d.categorie.slug, "libelle": d.libelle, "niveau": niveau}
+        {
+            "slug": d.categorie.slug,
+            "libelle": d.libelle,
+            "niveau": niveau,
+            "lien": chemin_produits(d.categorie.slug),
+        }
         for niveau, d in noeud.descendants()
     ]
     return {
         "slug": noeud.categorie.slug,
         "libelle": noeud.libelle,
+        "lien": chemin_produits(noeud.categorie.slug),
         "nb_sous_categories": len(descendants),
         "descendants": descendants,
     }

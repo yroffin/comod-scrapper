@@ -48,6 +48,23 @@ class NoeudCategorie:
     def nb_descendants(self) -> int:
         return sum(1 for _ in self.descendants())
 
+    def sous_arbre(self) -> Iterator[Categorie]:
+        """La catégorie du nœud puis tous ses descendants."""
+        yield self.categorie
+        for _, d in self.descendants():
+            yield d.categorie
+
+
+def trouver(arborescence: Iterable[NoeudCategorie], slug: str) -> NoeudCategorie | None:
+    """Le nœud de la catégorie `slug`, à n'importe quel niveau ; None si absent."""
+    for racine in arborescence:
+        if racine.categorie.slug == slug:
+            return racine
+        for _, d in racine.descendants():
+            if d.categorie.slug == slug:
+                return d
+    return None
+
 
 def _trier(categories: Iterable[Categorie]) -> list[Categorie]:
     return sorted(categories, key=lambda c: (cle_de_tri(libelle(c)), c.slug))

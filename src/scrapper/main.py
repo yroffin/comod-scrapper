@@ -11,7 +11,7 @@ La connexion à PocketBase (jeton du bot) se fait au démarrage ; en cas
 d'échec, un message est écrit sur la sortie d'erreur et le processus s'arrête
 (code 1). Un jeton qui expire bientôt donne un avertissement, sans arrêt.
 Les tests n'exécutent pas ce module : ils appellent `enregistrer_pages` avec
-un dépôt factice (tests/app_factice.py).
+des dépôts factices (tests/app_factice.py).
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ from pathlib import Path
 from nicegui import ui
 
 from scrapper.catalogue.application.lister_categories import ListerCategories
+from scrapper.catalogue.application.lister_produits_de_categorie import (
+    ListerProduitsDeCategorie,
+)
 from scrapper.catalogue.infrastructure.pocketbase.config import lire_config
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
     ConfigurationManquante,
@@ -35,7 +38,7 @@ from scrapper.catalogue.infrastructure.pocketbase.fabrique import (
     connecter,
     expire_bientot,
 )
-from scrapper.catalogue.infrastructure.ui import catalogue
+from scrapper.catalogue.infrastructure.ui import catalogue, produits
 from scrapper.ui.infrastructure.ui import accueil
 from scrapper.ui.infrastructure.ui.entete import entete
 
@@ -49,7 +52,7 @@ class ConnexionImpossible(Exception):
     """Démarrage impossible : PocketBase mal configuré, refusé ou injoignable."""
 
 
-def connecter_catalogue() -> ListerCategories:
+def connecter_catalogue() -> tuple[ListerCategories, ListerProduitsDeCategorie]:
     """Connexion PocketBase depuis l'environnement ; messages sans le jeton."""
     try:
         config = lire_config()
@@ -71,21 +74,27 @@ def connecter_catalogue() -> ListerCategories:
             f"{depots.expiration_jeton:%Y-%m-%d %H:%M} UTC",
             file=sys.stderr,
         )
-    return ListerCategories(depots.categories)
+    lister_produits = ListerProduitsDeCategorie(
+        depots.categories, depots.produits, depots.prix, depots.magasins
+    )
+    return ListerCategories(depots.categories), lister_produits
 
 
-def enregistrer_pages(lister_categories: ListerCategories) -> None:
+def enregistrer_pages(
+    lister_categories: ListerCategories, lister_produits: ListerProduitsDeCategorie
+) -> None:
     accueil.enregistrer()
     catalogue.enregistrer(lister_categories, entete)
+    produits.enregistrer(lister_produits, entete)
 
 
 def demarrer(dev: bool) -> None:
     try:
-        lister_categories = connecter_catalogue()
+        lister_categories, lister_produits = connecter_catalogue()
     except ConnexionImpossible as e:
         print(f"Erreur : connexion à PocketBase impossible : {e}", file=sys.stderr)
         sys.exit(CODE_ECHEC_CONNEXION)
-    enregistrer_pages(lister_categories)
+    enregistrer_pages(lister_categories, lister_produits)
     ui.run(
         host=HOTE,
         port=int(os.environ.get("SCRAPPER_UI_PORT", PORT_PAR_DEFAUT)),

@@ -1,3 +1,0 @@
-# Dépendances de coursesu_produits.py (Python 3.10+)
-requests==2.34.2
-beautifulsoup4==4.15.0

@@ -1,6 +1,7 @@
 # Spec — Scrapper Coursesu
 
-spécification de `scrapper/coursesu_produits.py`. Elle décrit le comportement réel du script.
+Spécification de la fonctionnalité `browse` (`src/scrapper/browse/`), exposée
+par la commande `coursesu-produits`. Elle décrit le comportement réel.
 
 ## Objet
 
@@ -13,8 +14,8 @@ Usage personnel et faible volume uniquement (voir « Contraintes »).
 ## Périmètre
 
 - Un seul magasin par exécution, désigné par le slug de sa page drive.
-  Valeur par défaut : `drive-superu-foo`
-  (Super U foo, storeID 12345).
+  Valeur par défaut : `drive-superu-saintaubindaubigne`
+  (Super U ST AUBIN D AUBIGNÉ, storeID 35134).
 - Un seul rayon par exécution, désigné par son slug (ex. `epicerie-sucree`).
 - Hors périmètre : la recherche plein texte, les fiches produit détaillées,
   la comparaison entre magasins, la planification des exécutions.
@@ -22,7 +23,7 @@ Usage personnel et faible volume uniquement (voir « Contraintes »).
 ## Interface en ligne de commande
 
 ```
-python coursesu_produits.py [RAYON] [options]
+coursesu-produits [RAYON] [options]
 ```
 
 | Argument / option | Défaut | Effet |
@@ -30,7 +31,7 @@ python coursesu_produits.py [RAYON] [options]
 | `RAYON` (positionnel, facultatif) | — | Slug du rayon à lire. Absent : liste les rayons. |
 | `--rayons` | faux | Liste les rayons (slug et libellé) au lieu de lire un rayon. |
 | `--pages N` | 1 | Nombre de pages de 18 produits à lire. Plafonné à 20. |
-| `--magasin SLUG` | `drive-superu-foo` | Slug de la page drive du magasin. |
+| `--magasin SLUG` | `drive-superu-saintaubindaubigne` | Slug de la page drive du magasin. |
 | `--csv FICHIER` | — | Écrit les produits en CSV (UTF-8). Prioritaire sur `--json`. |
 | `--json` | faux | Écrit les produits en JSON (indenté, UTF-8 non échappé) sur stdout. |
 | `--produit ID` | — | Ne garde que le produit d'identifiant `ID` dans la sortie. |
@@ -112,19 +113,48 @@ est `.product-tile` à l'intérieur, ou le `li` lui-même à défaut.
   reproduction hors usage privé sont interdites ; le script est réservé à
   un usage personnel.
 
+## Organisation du code
+
+Fonctionnalité `browse`, découpée selon l'ADR 0003 :
+
+- `domain/` : entités `Magasin`, `Rayon`, `Produit`, `PageRayon`, exception
+  `Bloque` ; règles `pages_a_lire` (plafond 20), `nombre_pages` (18 par
+  page), `aucun_prix`, `filtrer_par_id` ; ports `CatalogueMagasin` et
+  `Journal`.
+- `application/` : cas d'usage `ChoisirMagasin`, `ListerRayons`,
+  `ListerProduits` (pagination et message de progression).
+- `infrastructure/` : `CoursesuHttp` (client HTTP, pause, détection du
+  blocage ; implémente `CatalogueMagasin`), `html_coursesu` (lecture du
+  HTML), `sortie` (texte, JSON, CSV, `JournalStderr`), `cli` (arguments,
+  point d'entrée `coursesu-produits` déclaré dans `pyproject.toml`).
+
 ## Dépendances
 
-Python 3.10+ (annotations `X | None`), `requests`, `beautifulsoup4`
-(versions figées dans `scrapper/requirements.txt`), parseur `html.parser`.
+Python 3.10+, `requests`, `beautifulsoup4` (versions figées dans
+`requirements.txt`, outils de développement dans `requirements-dev.txt`),
+parseur `html.parser`.
 
 ## Points ouverts
 
 Écarts constatés entre le code et l'intention apparente, à trancher :
 
+- Le libellé du rayon (premier `<h1>` de la page 1) est lu mais n'est
+  utilisé dans aucune sortie.
+- Le mode rayons recharge la page du magasin déjà chargée par le choix du
+  magasin : deux requêtes identiques.
+- `--rayons` avec un `RAYON` ignore le rayon sans prévenir.
+- `--pages` au-delà de 20 est ramené à 20 sans message.
+- `--produit` ne filtre qu'après lecture de toutes les pages demandées.
+- Les liens de rayon terminés par `/` (`/c/<slug>/`) ne sont pas retenus.
+- La section « Objet » mentionne une image, qui n'est pas extraite (hors
+  périmètre pour l'instant).
+
 ## Critères d'acceptation
 
 Testables hors ligne sur des pages HTML enregistrées (`parse_page`) ou avec
-un faux client HTTP.
+un faux client HTTP (`tests/browse/test_criteres_spec.py`). Les sorties
+complètes de la commande (stdout, stderr, code de sortie, fichiers, URL
+appelées) sont figées dans `tests/browse/golden/`.
 
 - Une tuile avec `data-item-price="2,49"` donne `prix == 2.49`.
 - Une tuile sans `.product-button__bag`, ou avec ce bouton `disabled`,

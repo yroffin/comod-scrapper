@@ -1,0 +1,12 @@
+{
+  "stdout": "",
+  "stderr": "# Magasin : Super U Super U Test (storeID 4242)\n# epicerie-sucree : 40 produits (3 pages)\nBloqué : Accès refusé par Cloudflare sur /c/epicerie-sucree?page=2 (HTTP 403). Le site refuse ce client ; ce script ne contourne pas la protection.\n",
+  "code": 1,
+  "exception": null,
+  "urls": [
+    "https://www.coursesu.com/drive-superu-saintaubindaubigne",
+    "https://www.coursesu.com/c/epicerie-sucree",
+    "https://www.coursesu.com/c/epicerie-sucree?page=2"
+  ],
+  "fichiers": {}
+}

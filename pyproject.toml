@@ -1,3 +1,18 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "comod-scrapper"
+version = "0.1.0"
+description = "Liste les produits d'un drive Coursesu (Super U) : nom, prix, disponibilité."
+requires-python = ">=3.10"
+# Versions figées dans requirements.txt
+dependencies = ["requests>=2.34", "beautifulsoup4>=4.15"]
+
+[project.scripts]
+coursesu-produits = "scrapper.browse.infrastructure.cli:main"
+
 [tool.importlinter]
 root_package = "scrapper"
 include_external_packages = true
@@ -6,24 +21,28 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Couches Clean Architecture"
 type = "layers"
-containers = ["scrapper.scan"]
+containers = ["scrapper.browse"]
 layers = ["infrastructure", "application", "domain"]
 
 # Le domaine n'importe aucun framework ni aucune I/O
 [[tool.importlinter.contracts]]
 name = "Domaine sans framework"
 type = "forbidden"
-source_modules = ["scrapper.scan.domain"]
+source_modules = ["scrapper.browse.domain"]
 forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "httpx", "requests"]
 
 # Les fonctionnalités ne s'importent pas entre elles
 [[tool.importlinter.contracts]]
 name = "Fonctionnalités indépendantes"
 type = "independence"
-modules = ["scrapper.scan"]
+modules = ["scrapper.browse"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "N", "SIM", "RET", "C90", "PL", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Les assertions de test comparent à des valeurs littérales attendues.
+"tests/**" = ["PLR2004"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
@@ -36,3 +55,8 @@ max-returns = 4
 
 [tool.mypy]
 strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

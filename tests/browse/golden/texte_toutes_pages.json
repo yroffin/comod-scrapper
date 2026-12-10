@@ -1,0 +1,13 @@
+{
+  "stdout": "5043000\t   0.49 €\tdispo\tBiscuits « n°0 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7001\t   1.50 €\tindispo\tConfiture \"fraise\", 1 bio  (1,10 € / L)\n5043002\t        ?\tindispo\tCafé moulu 2  ()  [2ème à -50%]\n5043003\t        ?\tindispo\t  ()\n\t   4.00 €\tdispo\tThé vert 4  (12 € / kg)\n8005\t        ?\tdispo\tSucre 5kg  ()\n5043006\t   6.49 €\tdispo\tBiscuits « n°6 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7007\t   7.50 €\tindispo\tConfiture \"fraise\", 7 bio  (1,10 € / L)\n5043008\t        ?\tindispo\tCafé moulu 8  ()  [2ème à -50%]\n5043009\t        ?\tindispo\t  ()\n\t  10.00 €\tdispo\tThé vert 10  (12 € / kg)\n8011\t        ?\tdispo\tSucre 11kg  ()\n5043012\t  12.49 €\tdispo\tBiscuits « n°12 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7013\t  13.50 €\tindispo\tConfiture \"fraise\", 13 bio  (1,10 € / L)\n5043014\t        ?\tindispo\tCafé moulu 14  ()  [2ème à -50%]\n5043015\t        ?\tindispo\t  ()\n\t  16.00 €\tdispo\tThé vert 16  (12 € / kg)\n8017\t        ?\tdispo\tSucre 17kg  ()\n5043018\t  18.49 €\tdispo\tBiscuits « n°18 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7019\t  19.50 €\tindispo\tConfiture \"fraise\", 19 bio  (1,10 € / L)\n5043020\t        ?\tindispo\tCafé moulu 20  ()  [2ème à -50%]\n5043021\t        ?\tindispo\t  ()\n\t  22.00 €\tdispo\tThé vert 22  (12 € / kg)\n8023\t        ?\tdispo\tSucre 23kg  ()\n5043024\t  24.49 €\tdispo\tBiscuits « n°24 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7025\t  25.50 €\tindispo\tConfiture \"fraise\", 25 bio  (1,10 € / L)\n5043026\t        ?\tindispo\tCafé moulu 26  ()  [2ème à -50%]\n5043027\t        ?\tindispo\t  ()\n\t  28.00 €\tdispo\tThé vert 28  (12 € / kg)\n8029\t        ?\tdispo\tSucre 29kg  ()\n5043030\t  30.49 €\tdispo\tBiscuits « n°30 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7031\t  31.50 €\tindispo\tConfiture \"fraise\", 31 bio  (1,10 € / L)\n5043032\t        ?\tindispo\tCafé moulu 32  ()  [2ème à -50%]\n5043033\t        ?\tindispo\t  ()\n\t  34.00 €\tdispo\tThé vert 34  (12 € / kg)\n8035\t        ?\tdispo\tSucre 35kg  ()\n5043036\t  36.49 €\tdispo\tBiscuits « n°36 », chocolat  (2,49 € / kg)  [-34 % immédiat]\n7037\t  37.50 €\tindispo\tConfiture \"fraise\", 37 bio  (1,10 € / L)\n5043038\t        ?\tindispo\tCafé moulu 38  ()  [2ème à -50%]\n5043039\t        ?\tindispo\t  ()\n",
+  "stderr": "# Magasin : Super U Super U Test (storeID 4242)\n# epicerie-sucree : 40 produits (3 pages)\n",
+  "code": 0,
+  "exception": null,
+  "urls": [
+    "https://www.coursesu.com/drive-superu-saintaubindaubigne",
+    "https://www.coursesu.com/c/epicerie-sucree",
+    "https://www.coursesu.com/c/epicerie-sucree?page=2",
+    "https://www.coursesu.com/c/epicerie-sucree?page=3"
+  ],
+  "fichiers": {}
+}

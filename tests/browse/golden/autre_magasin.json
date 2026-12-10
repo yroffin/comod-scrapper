@@ -1,0 +1,11 @@
+{
+  "stdout": "epicerie-sucree\tÉpicerie sucrée\nboissons\tBoissons & jus\nbebe-2\tBébé\n",
+  "stderr": "# Magasin : Super U Autre U (storeID 4242)\n",
+  "code": 0,
+  "exception": null,
+  "urls": [
+    "https://www.coursesu.com/drive-autre",
+    "https://www.coursesu.com/drive-autre"
+  ],
+  "fichiers": {}
+}

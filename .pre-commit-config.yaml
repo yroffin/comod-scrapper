@@ -12,7 +12,7 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: mypy src
+        entry: mypy  # fichiers : [tool.mypy] files dans pyproject.toml
         language: system
         pass_filenames: false
       - id: import-linter
@@ -20,3 +20,9 @@ repos:
         entry: lint-imports
         language: system
         pass_filenames: false
+      - id: pytest
+        name: pytest
+        entry: pytest -q
+        language: system
+        pass_filenames: false
+        always_run: true

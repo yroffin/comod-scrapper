@@ -1,0 +1,3 @@
+# Dépendances de la commande coursesu-produits (Python 3.10+), versions figées
+requests==2.34.2
+beautifulsoup4==4.15.0

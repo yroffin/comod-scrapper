@@ -12,17 +12,17 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: mypy  # fichiers : [tool.mypy] files dans pyproject.toml
+        entry: .venv/bin/mypy  # fichiers : [tool.mypy] files dans pyproject.toml
         language: system
         pass_filenames: false
       - id: import-linter
         name: import-linter
-        entry: lint-imports
+        entry: .venv/bin/lint-imports
         language: system
         pass_filenames: false
       - id: pytest
         name: pytest
-        entry: pytest -q
+        entry: .venv/bin/pytest -q
         language: system
         pass_filenames: false
         always_run: true

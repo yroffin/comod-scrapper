@@ -97,3 +97,18 @@ def test_reference_inconnue_aucun_releve_cree(
 def test_lecture_sur_reference_inconnue(depots: DepotsPocketBase) -> None:
     assert depots.prix.dernier("x", "y") is None
     assert depots.prix.historique("x", "y") == []
+
+
+def test_dernier_tous_magasins(depots: DepotsPocketBase) -> None:
+    preparer(depots)
+    depots.magasins.enregistrer(Magasin("s2"))
+    depots.prix.ajouter(releve("1.50", minutes=0))
+    plus_recent = ReleveDePrix("p1", "s2", Decimal("1.70"), T0 + timedelta(minutes=10))
+    depots.prix.ajouter(plus_recent)
+    assert depots.prix.dernier_tous_magasins("p1") == plus_recent
+
+
+def test_dernier_tous_magasins_sans_releve(depots: DepotsPocketBase) -> None:
+    preparer(depots)
+    assert depots.prix.dernier_tous_magasins("p1") is None
+    assert depots.prix.dernier_tous_magasins("inconnu") is None

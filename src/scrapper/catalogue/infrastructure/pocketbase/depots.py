@@ -34,8 +34,10 @@ from scrapper.catalogue.infrastructure.pocketbase.conversions import (
     date_vers_pb,
     magasin_depuis_pb,
     produit_depuis_pb,
+    relation_developpee,
     releve_depuis_pb,
 )
+from scrapper.catalogue.infrastructure.pocketbase.erreurs import DonneeInvalide
 
 MAGASINS = "courseu_stores"
 CATEGORIES = "courseu_categories"
@@ -195,6 +197,20 @@ class PrixPocketBase(_DepotPocketBase):
             else self._client.premier(PRIX, filtre, PLUS_RECENT_RELEVE)
         )
         return None if rec is None else releve_depuis_pb(rec, product_id, store_id)
+
+    def dernier_tous_magasins(self, product_id: str) -> ReleveDePrix | None:
+        rec = self._client.premier(
+            PRIX,
+            f"product.product_id = {litteral(product_id)}",
+            PLUS_RECENT_RELEVE,
+            expand="store",
+        )
+        if rec is None:
+            return None
+        magasin = relation_developpee(rec, "store")
+        if magasin is None:
+            raise DonneeInvalide("store", rec.get("store"), "magasin absent")
+        return releve_depuis_pb(rec, product_id, str(magasin["store_id"]))
 
     def historique(self, product_id: str, store_id: str) -> list[ReleveDePrix]:
         filtre = self._filtre(product_id, store_id)

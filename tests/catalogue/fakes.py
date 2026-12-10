@@ -10,6 +10,9 @@ from scrapper.catalogue.domain.modeles import (
     Categorie,
     Collecte,
     CollecteId,
+    Magasin,
+    Produit,
+    ReleveDePrix,
     StatutCollecte,
     verifier_statut_de_fin,
 )
@@ -39,6 +42,67 @@ class CategoriesEnMemoire:
         if categorie.parent and categorie.parent not in self.categories:
             raise ReferenceInconnue("catégorie parente", categorie.parent)
         self.categories[categorie.slug] = categorie
+
+
+class MagasinsEnMemoire:
+    def __init__(self) -> None:
+        self.magasins: dict[str, Magasin] = {}
+        self.lectures: list[str] = []  # store_id lus par get, dans l'ordre
+
+    def get(self, store_id: str) -> Magasin | None:
+        self.lectures.append(store_id)
+        return self.magasins.get(store_id)
+
+    def enregistrer(self, magasin: Magasin) -> None:
+        self.magasins[magasin.store_id] = magasin
+
+
+class ProduitsEnMemoire:
+    def __init__(self) -> None:
+        self.produits: dict[str, Produit] = {}
+
+    def get(self, product_id: str) -> Produit | None:
+        return self.produits.get(product_id)
+
+    def lister_par_categorie(self, slug: str) -> list[Produit]:
+        return [p for p in self.produits.values() if p.categorie == slug]
+
+    def enregistrer(self, produit: Produit) -> None:
+        self.produits[produit.product_id] = produit
+
+    def compter(self) -> int:
+        return len(self.produits)
+
+
+class PrixEnMemoire:
+    def __init__(self) -> None:
+        self.releves: list[ReleveDePrix] = []
+
+    def ajouter(self, releve: ReleveDePrix) -> None:
+        self.releves.append(releve)
+
+    def _plus_recents(self, releves: list[ReleveDePrix]) -> list[ReleveDePrix]:
+        # tri stable : à date égale, le dernier ajouté d'abord (date de création)
+        return sorted(reversed(releves), key=lambda r: r.date, reverse=True)
+
+    def dernier(self, product_id: str, store_id: str) -> ReleveDePrix | None:
+        historique = self.historique(product_id, store_id)
+        return historique[0] if historique else None
+
+    def dernier_tous_magasins(self, product_id: str) -> ReleveDePrix | None:
+        releves = self._plus_recents(
+            [r for r in self.releves if r.product_id == product_id]
+        )
+        return releves[0] if releves else None
+
+    def historique(self, product_id: str, store_id: str) -> list[ReleveDePrix]:
+        return self._plus_recents(
+            [
+                r
+                for r in self.releves
+                if r.product_id == product_id and r.store_id == store_id
+            ]
+        )
 
 
 class CollectesEnMemoire:

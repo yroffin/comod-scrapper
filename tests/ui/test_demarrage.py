@@ -20,7 +20,12 @@ from scrapper.catalogue.infrastructure.pocketbase.config import (
     ConfigPocketBase,
 )
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import JetonRefuse
-from tests.catalogue.fakes import CategoriesEnMemoire
+from tests.catalogue.fakes import (
+    CategoriesEnMemoire,
+    MagasinsEnMemoire,
+    PrixEnMemoire,
+    ProduitsEnMemoire,
+)
 from tests.catalogue.jetons import jeton_factice
 
 JETON_TEST = jeton_factice()
@@ -93,12 +98,16 @@ def test_jeton_qui_expire_bientot_avertit_et_demarre(
 
     def connecter(_: ConfigPocketBase) -> SimpleNamespace:
         return SimpleNamespace(
-            categories=CategoriesEnMemoire(), expiration_jeton=expiration
+            categories=CategoriesEnMemoire(),
+            produits=ProduitsEnMemoire(),
+            prix=PrixEnMemoire(),
+            magasins=MagasinsEnMemoire(),
+            expiration_jeton=expiration,
         )
 
     lancements: list[bool] = []
     monkeypatch.setattr(main, "connecter", connecter)
-    monkeypatch.setattr(main, "enregistrer_pages", lambda _: None)
+    monkeypatch.setattr(main, "enregistrer_pages", lambda *_: None)
     monkeypatch.setattr(ui, "run", lambda **_: lancements.append(True))
     main.demarrer(dev=False)
     assert lancements == [True]
@@ -114,11 +123,15 @@ def test_jeton_lointain_sans_avertissement(
 
     def connecter(_: ConfigPocketBase) -> SimpleNamespace:
         return SimpleNamespace(
-            categories=CategoriesEnMemoire(), expiration_jeton=expiration
+            categories=CategoriesEnMemoire(),
+            produits=ProduitsEnMemoire(),
+            prix=PrixEnMemoire(),
+            magasins=MagasinsEnMemoire(),
+            expiration_jeton=expiration,
         )
 
     monkeypatch.setattr(main, "connecter", connecter)
-    monkeypatch.setattr(main, "enregistrer_pages", lambda _: None)
+    monkeypatch.setattr(main, "enregistrer_pages", lambda *_: None)
     monkeypatch.setattr(ui, "run", lambda **_: None)
     main.demarrer(dev=False)
     assert "expire" not in capsys.readouterr().err

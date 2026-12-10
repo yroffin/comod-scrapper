@@ -5,6 +5,7 @@ from __future__ import annotations
 from scrapper.catalogue.domain.arborescence import (
     NoeudCategorie,
     construire_arborescence,
+    trouver,
 )
 from scrapper.catalogue.domain.modeles import Categorie
 
@@ -72,3 +73,13 @@ def test_une_boucle_de_parents_ne_perd_aucune_categorie() -> None:
     )
     tous = [n.categorie.slug for r in arbre for _, n in [(0, r), *r.descendants()]]
     assert sorted(tous) == ["a", "b"]
+
+
+def test_trouver_un_noeud_a_tout_niveau_et_son_sous_arbre() -> None:
+    arbre = construire_arborescence(
+        [Categorie("a"), Categorie("b", parent="a"), Categorie("c", parent="b")]
+    )
+    b = trouver(arbre, "b")
+    assert b is not None
+    assert [c.slug for c in b.sous_arbre()] == ["b", "c"]
+    assert trouver(arbre, "inconnu") is None

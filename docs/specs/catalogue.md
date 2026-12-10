@@ -11,12 +11,14 @@ sans que le reste du code connaisse PocketBase.
 Fonctionnalité `src/scrapper/catalogue/` (ADR 0003) :
 
 - `domain/` : entités, valeurs, ports (Protocol), erreurs, arborescence des
-  catégories (`arborescence.py`).
+  catégories (`arborescence.py`), produits avec leur dernier prix
+  (`produits.py`).
 - `application/` : cas d'usage.
 - `infrastructure/pocketbase/` : adaptateurs qui implémentent les ports
   (`client`, `conversions`, `depots`, `config`, `erreurs`, `fabrique`).
 - `infrastructure/horloge.py` : horloge système.
-- `infrastructure/ui/` : page `/catalogue` (docs/specs/ui.md).
+- `infrastructure/ui/` : pages `/catalogue` et `/catalogue/<slug>`
+  (docs/specs/ui.md).
 
 Persistance : PocketBase v0.40.6 (ADR 0005), authentification par jeton
 (ADR 0006).
@@ -116,6 +118,8 @@ PrixRepository
 - `ajouter(releve)` : ajoute toujours un nouveau relevé, ne modifie jamais
   un relevé existant.
 - `dernier(product_id, store_id) -> ReleveDePrix | None`
+- `dernier_tous_magasins(product_id) -> ReleveDePrix | None` : le relevé le
+  plus récent du produit, quel que soit le magasin.
 - `historique(product_id, store_id) -> list[ReleveDePrix]`, du plus récent
   au plus ancien.
 
@@ -159,6 +163,33 @@ ListerCategories (`catalogue/application/`)
 - Renvoie les catégories en arborescence triée : `list[NoeudCategorie]`,
   les racines, chaque nœud portant sa `Categorie` et ses enfants.
 
+ListerProduitsDeCategorie (`catalogue/application/`)
+
+- Reçoit `CategorieRepository`, `ProduitRepository`, `PrixRepository` et
+  `MagasinRepository`. Appel : `(slug) -> ProduitsDeCategorie`.
+- Catégorie inconnue : `ReferenceInconnue`.
+- Périmètre : les produits de la catégorie et de tous ses descendants, tous
+  niveaux confondus, d'après l'arborescence (« Arborescence des
+  catégories ») construite sur `CategorieRepository.lister()`. Une lecture
+  `lister_par_categorie` par catégorie du sous-arbre.
+- Pour chaque produit, le prix le plus à jour est son dernier relevé tous
+  magasins confondus (`dernier_tous_magasins`) ; `None` si le produit n'a
+  aucun relevé. Le magasin du relevé est lu une seule fois par `store_id`
+  (`MagasinRepository.get`) ; `None` s'il est inconnu.
+- Résultat, types nommés du domaine (`domain/produits.py`) :
+  - `ProduitsDeCategorie` : la `Categorie` demandée, son libellé et
+    `produits: tuple[ProduitAvecPrix, ...]` ;
+  - `ProduitAvecPrix` : `produit`, `categorie` (la `Categorie` du produit,
+    pour afficher son libellé), `releve: ReleveDePrix | None`,
+    `magasin: Magasin | None`.
+- Libellé d'un produit : son nom ; à défaut, son `product_id`.
+- Tri sur le libellé du produit, sans casse ni accents (`cle_de_tri`), puis
+  sur `product_id`.
+- Un produit n'apparaît qu'une fois (il n'a qu'une catégorie).
+- Limite connue : une requête de prix par produit (PocketBase ne sait pas
+  renvoyer le dernier relevé de chaque produit en une requête sans
+  modifier le schéma, hors périmètre).
+
 ### Arborescence des catégories (`domain/arborescence.py`)
 
 - Une catégorie est rangée sous son parent. Sans parent, ou avec un parent
@@ -170,6 +201,9 @@ ListerCategories (`catalogue/application/`)
   « Crèmerie », « épicerie »), puis sur le slug en cas d'égalité.
 - `descendants()` : (niveau, nœud) de tous les descendants, en profondeur,
   dans l'ordre d'affichage ; enfants directs au niveau 1.
+- `sous_arbre()` : la catégorie du nœud puis tous ses descendants.
+- `trouver(arborescence, slug)` : le nœud d'une catégorie à n'importe quel
+  niveau ; `None` si elle est absente.
 
 ## Règles de comportement
 
@@ -206,8 +240,9 @@ ListerCategories (`catalogue/application/`)
   les revérifie pas.
 - PocketBase injoignable ou réponse 5xx : `DepotIndisponible`.
 - Réponse 400 ou 403 : `EcritureRefusee` (message PocketBase, sans jeton).
-- `historique` et `dernier` trient par `scraped_at` décroissant, puis par
-  date de création ; un produit ou un magasin inconnu donne `[]` / `None`.
+- `historique`, `dernier` et `dernier_tous_magasins` trient par
+  `scraped_at` décroissant, puis par date de création ; un produit ou un
+  magasin inconnu donne `[]` / `None`.
 
 ## Connexion et sécurité (ADR 0002, ADR 0006)
 
@@ -280,6 +315,10 @@ ListerCategories (`catalogue/application/`)
   ALORS `historique` en renvoie deux et `dernier` renvoie le plus récent.
 - QUAND on ajoute deux fois le même relevé dans une même collecte, ALORS
   `historique` renvoie les deux.
+- QUAND un produit a un relevé dans le magasin M1 puis un plus récent dans
+  M2, ALORS `dernier_tous_magasins` renvoie celui de M2.
+- QUAND un produit n'a aucun relevé, ALORS `dernier_tous_magasins` renvoie
+  `None`.
 - QUAND un prix vaut 2,49 dans PocketBase, ALORS le domaine reçoit
   `Decimal("2.49")`.
 - QUAND on ajoute un relevé dont le produit ou le magasin n'existe pas,
@@ -312,6 +351,24 @@ ListerCategories (`catalogue/application/`)
   « Crèmerie », ALORS elles sont triées Boissons, Crèmerie, épicerie.
 - QUAND deux catégories sont parentes l'une de l'autre, ALORS les deux
   figurent dans l'arborescence.
+
+### Produits d'une catégorie
+
+- QUAND A a pour enfant B, B pour enfant C, et que A, B et C contiennent
+  chacune un produit, ALORS `ListerProduitsDeCategorie("A")` renvoie les
+  trois produits et `ListerProduitsDeCategorie("B")` ceux de B et C.
+- QUAND le slug est inconnu, ALORS `ReferenceInconnue` est levée.
+- QUAND la catégorie et ses descendants n'ont aucun produit, ALORS la liste
+  est vide.
+- QUAND un produit a deux relevés, ALORS `ProduitAvecPrix.releve` est le
+  plus récent et `magasin` le magasin de ce relevé.
+- QUAND un produit n'a aucun relevé, ALORS `releve` et `magasin` valent
+  `None`.
+- QUAND des produits s'appellent « œufs », « Beurre », « éclairs » et
+  qu'un produit n'a pas de nom, ALORS ils sont triés sur leur libellé
+  (le `product_id` pour celui sans nom), sans casse ni accents.
+- QUAND plusieurs produits ont des relevés du même magasin, ALORS ce
+  magasin n'est lu qu'une fois.
 
 ### Connexion
 
@@ -360,8 +417,10 @@ Tests d'intégration :
 ## Hors périmètre
 
 - Transformation des données scrapées vers ce modèle (mapping) : spec à venir.
-- Écrans de consultation des produits, prix et collectes (les catégories
-  sont affichées par la page `/catalogue`).
+- Écrans d'historique des prix, de comparaison entre magasins et de
+  consultation des collectes (les catégories sont affichées par
+  `/catalogue`, les produits d'une catégorie et leur dernier prix par
+  `/catalogue/<slug>`).
 - Suppression ou archivage de données.
 - Modification du schéma PocketBase.
 

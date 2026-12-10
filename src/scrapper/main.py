@@ -6,28 +6,72 @@ Seul module qui connaît toutes les implémentations concrètes.
 - Développement : `python -m scrapper.main` (rechargement automatique quand un
   fichier de src/ change). Le rechargement de NiceGUI réexécute le script de
   départ ; il ne fonctionne donc pas depuis la commande installée.
+
+La connexion à PocketBase se fait au démarrage ; en cas d'échec, un message
+est écrit sur la sortie d'erreur et le processus s'arrête (code 1).
+Les tests n'exécutent pas ce module : ils appellent `enregistrer_pages` avec
+un dépôt factice (tests/app_factice.py).
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from nicegui import ui
 
+from scrapper.catalogue.application.lister_categories import ListerCategories
+from scrapper.catalogue.infrastructure.pocketbase.config import lire_config
+from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
+    AuthentificationRefusee,
+    ConfigurationManquante,
+    DepotIndisponible,
+)
+from scrapper.catalogue.infrastructure.pocketbase.fabrique import connecter
+from scrapper.catalogue.infrastructure.ui import catalogue
 from scrapper.ui.infrastructure.ui import accueil
+from scrapper.ui.infrastructure.ui.entete import entete
 
 HOTE = "127.0.0.1"  # usage local uniquement, pas d'authentification
 PORT_PAR_DEFAUT = 9080  # surchargeable par la variable SCRAPPER_UI_PORT
 SOURCES = Path(__file__).resolve().parent.parent  # src/
+CODE_ECHEC_CONNEXION = 1
 
 
-def enregistrer_pages() -> None:
+class ConnexionImpossible(Exception):
+    """Démarrage impossible : PocketBase mal configuré, refusé ou injoignable."""
+
+
+def connecter_catalogue() -> ListerCategories:
+    """Connexion PocketBase depuis l'environnement ; message sans mot de passe."""
+    try:
+        config = lire_config()
+    except ConfigurationManquante as e:
+        raise ConnexionImpossible(str(e)) from e
+    try:
+        depots = connecter(config)
+    except AuthentificationRefusee as e:
+        raise ConnexionImpossible(f"identifiants refusés ({e})") from e
+    except DepotIndisponible as e:
+        raise ConnexionImpossible(
+            f"serveur injoignable ou en erreur à {config.url} ({e})"
+        ) from e
+    return ListerCategories(depots.categories)
+
+
+def enregistrer_pages(lister_categories: ListerCategories) -> None:
     accueil.enregistrer()
+    catalogue.enregistrer(lister_categories, entete)
 
 
 def demarrer(dev: bool) -> None:
-    enregistrer_pages()
+    try:
+        lister_categories = connecter_catalogue()
+    except ConnexionImpossible as e:
+        print(f"Erreur : connexion à PocketBase impossible : {e}", file=sys.stderr)
+        sys.exit(CODE_ECHEC_CONNEXION)
+    enregistrer_pages(lister_categories)
     ui.run(
         host=HOTE,
         port=int(os.environ.get("SCRAPPER_UI_PORT", PORT_PAR_DEFAUT)),
@@ -43,7 +87,7 @@ def main() -> None:
     demarrer(dev=False)
 
 
-# Exécuté par `python -m scrapper.main`, par le processus relancé à chaque
-# rechargement (__mp_main__) et par le plugin de test de NiceGUI.
+# Exécuté par `python -m scrapper.main` et par le processus relancé à chaque
+# rechargement (__mp_main__).
 if __name__ in {"__main__", "__mp_main__"}:
     demarrer(dev=True)

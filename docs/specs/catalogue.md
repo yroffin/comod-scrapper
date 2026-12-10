@@ -10,11 +10,13 @@ sans que le reste du code connaisse PocketBase.
 
 Fonctionnalité `src/scrapper/catalogue/` (ADR 0003) :
 
-- `domain/` : entités, valeurs, ports (Protocol), erreurs.
+- `domain/` : entités, valeurs, ports (Protocol), erreurs, arborescence des
+  catégories (`arborescence.py`).
 - `application/` : cas d'usage.
 - `infrastructure/pocketbase/` : adaptateurs qui implémentent les ports
   (`client`, `conversions`, `depots`, `config`, `erreurs`, `fabrique`).
 - `infrastructure/horloge.py` : horloge système.
+- `infrastructure/ui/` : page `/catalogue` (docs/specs/ui.md).
 
 Persistance : PocketBase 0.23 (ADR 0005).
 
@@ -150,6 +152,24 @@ DemarrerCollecte (`catalogue/application/`)
 - La règle vit dans le cas d'usage, pas dans l'adaptateur : le dépôt
   fournit les opérations, le cas d'usage décide.
 
+ListerCategories (`catalogue/application/`)
+
+- Reçoit `CategorieRepository`.
+- Renvoie les catégories en arborescence triée : `list[NoeudCategorie]`,
+  les racines, chaque nœud portant sa `Categorie` et ses enfants.
+
+### Arborescence des catégories (`domain/arborescence.py`)
+
+- Une catégorie est rangée sous son parent. Sans parent, ou avec un parent
+  absent de la liste, elle est à la racine : aucune catégorie n'est perdue.
+- Une boucle de parents (A parent de B, B parent de A) n'a pas de racine :
+  la première catégorie de la boucle, dans l'ordre de tri, devient racine.
+- Libellé : le nom de la catégorie ; à défaut, son slug.
+- Tri à chaque niveau sur le libellé, sans casse ni accents (« Boissons »,
+  « Crèmerie », « épicerie »), puis sur le slug en cas d'égalité.
+- `descendants()` : (niveau, nœud) de tous les descendants, en profondeur,
+  dans l'ordre d'affichage ; enfants directs au niveau 1.
+
 ## Règles de comportement
 
 - `enregistrer(produit)` sur un produit existant conserve sa `première vue`
@@ -255,6 +275,18 @@ DemarrerCollecte (`catalogue/application/`)
 - QUAND une collecte est abandonnée, ALORS ses nombres de pages et de
   produits restent vides (`None` dans le domaine, 0 dans PocketBase).
 
+### Arborescence
+
+- QUAND le dépôt contient une catégorie B de parent A, ALORS
+  `ListerCategories` renvoie A à la racine avec B pour enfant.
+- QUAND une catégorie a un parent absent de la liste, ALORS elle est à la
+  racine.
+- QUAND une catégorie n'a pas de nom, ALORS son libellé est son slug.
+- QUAND des catégories sœurs s'appellent « épicerie », « Boissons »,
+  « Crèmerie », ALORS elles sont triées Boissons, Crèmerie, épicerie.
+- QUAND deux catégories sont parentes l'une de l'autre, ALORS les deux
+  figurent dans l'arborescence.
+
 ### Connexion
 
 - QUAND PocketBase est arrêté, ALORS un appel lève `DepotIndisponible`.
@@ -277,7 +309,8 @@ DemarrerCollecte (`catalogue/application/`)
 ## Hors périmètre
 
 - Transformation des données scrapées vers ce modèle (mapping) : spec à venir.
-- Écrans de consultation du catalogue.
+- Écrans de consultation des produits, prix et collectes (les catégories
+  sont affichées par la page `/catalogue`).
 - Suppression ou archivage de données.
 - Modification du schéma PocketBase.
 

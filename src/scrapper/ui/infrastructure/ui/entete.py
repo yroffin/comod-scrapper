@@ -7,7 +7,7 @@ from nicegui import ui
 NOM_APPLICATION = "Scrapper"
 
 # (libellé, chemin) de chaque entrée du menu, dans l'ordre d'affichage.
-MENU: list[tuple[str, str]] = [("Accueil", "/")]
+MENU: list[tuple[str, str]] = [("Accueil", "/"), ("Catalogue", "/catalogue")]
 
 
 def marqueur_menu(chemin: str) -> str:

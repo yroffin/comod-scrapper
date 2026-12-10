@@ -1,0 +1,11 @@
+{
+  "stdout": "5043003\t        ?\tindispo\t  ()\n",
+  "stderr": "# Magasin : Super U Super U Test (storeID 4242)\n# epicerie-sucree : 40 produits (3 pages)\n# Attention : aucun prix, le magasin n'a pas été pris en compte.\n",
+  "code": 0,
+  "exception": null,
+  "urls": [
+    "https://www.coursesu.com/drive-superu-saintaubindaubigne",
+    "https://www.coursesu.com/c/epicerie-sucree"
+  ],
+  "fichiers": {}
+}

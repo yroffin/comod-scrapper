@@ -1,0 +1,11 @@
+{
+  "stdout": "",
+  "stderr": "# Magasin : Super U Super U Test (storeID 4242)\n",
+  "code": 1,
+  "exception": "requests.exceptions.HTTPError: 404 Client Error: Not Found for url: https://www.coursesu.com/c/inconnu",
+  "urls": [
+    "https://www.coursesu.com/drive-superu-saintaubindaubigne",
+    "https://www.coursesu.com/c/inconnu"
+  ],
+  "fichiers": {}
+}

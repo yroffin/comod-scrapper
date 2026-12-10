@@ -1,0 +1,13 @@
+{
+  "stdout": "",
+  "stderr": "# Magasin : Super U Super U Test (storeID 4242)\n# epicerie-sucree : 40 produits (3 pages)\n# 0 produits écrits dans out.csv\n",
+  "code": 0,
+  "exception": null,
+  "urls": [
+    "https://www.coursesu.com/drive-superu-saintaubindaubigne",
+    "https://www.coursesu.com/c/epicerie-sucree"
+  ],
+  "fichiers": {
+    "out.csv": "id\n"
+  }
+}

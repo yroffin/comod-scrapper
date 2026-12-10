@@ -1,0 +1,8 @@
+{
+  "stdout": "",
+  "stderr": "usage: coursesu-produits [-h] [--rayons] [--pages PAGES] [--magasin MAGASIN]\n                         [--csv CSV] [--json] [--produit PRODUIT]\n                         [rayon]\ncoursesu-produits: error: unrecognized arguments: --inconnue\n",
+  "code": 2,
+  "exception": null,
+  "urls": [],
+  "fichiers": {}
+}

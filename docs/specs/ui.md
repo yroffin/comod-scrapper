@@ -11,7 +11,7 @@ décrit le comportement réel.
 | Développement | `python -m scrapper.main` | oui, à chaque modification d'un fichier `.py` de `src/` |
 
 - Écoute sur `127.0.0.1` uniquement (usage local, pas d'authentification).
-- Port : 8080 par défaut, modifiable par la variable d'environnement
+- Port : 9080 par défaut, modifiable par la variable d'environnement
   `SCRAPPER_UI_PORT`.
 - Le navigateur n'est pas ouvert automatiquement.
 - Le rechargement de NiceGUI réexécute le script de départ : il ne

@@ -18,7 +18,7 @@ from nicegui import ui
 from scrapper.ui.infrastructure.ui import accueil
 
 HOTE = "127.0.0.1"  # usage local uniquement, pas d'authentification
-PORT_PAR_DEFAUT = 8080  # surchargeable par la variable SCRAPPER_UI_PORT
+PORT_PAR_DEFAUT = 9080  # surchargeable par la variable SCRAPPER_UI_PORT
 SOURCES = Path(__file__).resolve().parent.parent  # src/
 
 

@@ -12,9 +12,9 @@ from scrapper.catalogue.domain.erreurs import ReferenceInconnue, TransitionInval
 from scrapper.catalogue.domain.modeles import Categorie, StatutCollecte
 from scrapper.catalogue.infrastructure.pocketbase.config import ConfigPocketBase
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
-    AuthentificationRefusee,
     ConfigurationManquante,
     DepotIndisponible,
+    JetonRefuse,
 )
 from scrapper.catalogue.infrastructure.pocketbase.fabrique import (
     DepotsPocketBase,
@@ -23,6 +23,7 @@ from scrapper.catalogue.infrastructure.pocketbase.fabrique import (
 )
 from tests.catalogue.fakes import T0, HorlogeFixe
 from tests.catalogue.integration.conftest import InstancePocketBase
+from tests.catalogue.jetons import jeton_factice
 
 pytestmark = pytest.mark.integration
 
@@ -117,24 +118,42 @@ def _port_libre() -> int:
 
 
 def test_pocketbase_arrete_depot_indisponible() -> None:
-    config = ConfigPocketBase(f"http://127.0.0.1:{_port_libre()}", "bot", "x")
+    config = ConfigPocketBase(f"http://127.0.0.1:{_port_libre()}", jeton_factice())
     with pytest.raises(DepotIndisponible):
         connecter(config)
 
 
-def test_mot_de_passe_absent_demarrage_impossible(
-    pocketbase: InstancePocketBase,
-) -> None:
-    env = {
-        "POCKETBASE_URL": pocketbase.url,
-        "POCKETBASE_BOT_IDENTITY": pocketbase.bot.identite,
-    }
-    with pytest.raises(ConfigurationManquante, match="POCKETBASE_BOT_PASSWORD"):
+def test_jeton_absent_demarrage_impossible(pocketbase: InstancePocketBase) -> None:
+    env = {"POCKETBASE_URL": pocketbase.url}
+    with pytest.raises(ConfigurationManquante, match="POCKETBASE_BOT_TOKEN"):
         connecter_depuis_environnement(env)
 
 
-def test_authentification_refusee(pocketbase: InstancePocketBase) -> None:
-    config = ConfigPocketBase(pocketbase.url, pocketbase.bot.identite, "mauvais")
-    with pytest.raises(AuthentificationRefusee) as e:
-        connecter(config)
-    assert "mauvais" not in str(e.value)
+def test_jeton_impersonate_valide(pocketbase: InstancePocketBase) -> None:
+    """auth-refresh accepte un jeton non renouvelable (PocketBase >= 0.29)."""
+    depots = connecter(pocketbase.bot)
+    assert depots.categories.lister() is not None
+
+
+def test_jeton_revoque_par_changement_de_mot_de_passe(
+    pocketbase: InstancePocketBase,
+) -> None:
+    bot_id = pocketbase.creer_bot()  # bot dédié : celui des autres tests reste valide
+    jeton = pocketbase.jeton(bot_id)
+    pocketbase.changer_mot_de_passe(bot_id)
+    with pytest.raises(JetonRefuse) as e:
+        connecter(ConfigPocketBase(pocketbase.url, jeton))
+    assert jeton not in str(e.value)
+
+
+def test_jeton_superutilisateur_refuse(pocketbase: InstancePocketBase) -> None:
+    jeton_admin = str(pocketbase.admin.headers["Authorization"])
+    with pytest.raises(JetonRefuse):
+        connecter(ConfigPocketBase(pocketbase.url, jeton_admin))
+
+
+def test_jeton_signe_par_une_autre_instance_refuse(
+    pocketbase: InstancePocketBase,
+) -> None:
+    with pytest.raises(JetonRefuse):
+        connecter(ConfigPocketBase(pocketbase.url, jeton_factice()))

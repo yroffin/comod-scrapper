@@ -18,7 +18,8 @@ Fonctionnalité `src/scrapper/catalogue/` (ADR 0003) :
 - `infrastructure/horloge.py` : horloge système.
 - `infrastructure/ui/` : page `/catalogue` (docs/specs/ui.md).
 
-Persistance : PocketBase 0.23 (ADR 0005).
+Persistance : PocketBase v0.40.6 (ADR 0005), authentification par jeton
+(ADR 0006).
 
 ## Vocabulaire et correspondance
 
@@ -84,7 +85,7 @@ Toutes les erreurs du domaine héritent de `DomainError`
 - `DepotIndisponible` (infrastructure) : PocketBase injoignable ou en erreur.
 - `EcritureRefusee` (infrastructure) : PocketBase refuse la requête
   (400 validation, 403 droits).
-- `ConfigurationManquante`, `AuthentificationRefusee` (infrastructure) :
+- `ConfigurationManquante`, `JetonRefuse`, `JetonExpire` (infrastructure) :
   voir « Connexion et sécurité ».
 
 Les erreurs d'infrastructure héritent de `ErreurInfrastructure`
@@ -208,24 +209,49 @@ ListerCategories (`catalogue/application/`)
 - `historique` et `dernier` trient par `scraped_at` décroissant, puis par
   date de création ; un produit ou un magasin inconnu donne `[]` / `None`.
 
-## Connexion et sécurité (ADR 0002)
+## Connexion et sécurité (ADR 0002, ADR 0006)
 
-- L'adaptateur s'authentifie comme un enregistrement de la collection
-  `courseu_bots`.
-- URL, identifiant et mot de passe sont lus depuis les variables
-  d'environnement `POCKETBASE_URL`, `POCKETBASE_BOT_IDENTITY`,
-  `POCKETBASE_BOT_PASSWORD`, déclarées dans `.env.example`.
+- L'adaptateur s'authentifie avec un jeton « impersonate » d'un
+  enregistrement de la collection `courseu_bots`. Il porte les droits du bot,
+  pas ceux d'un superutilisateur.
+- URL et jeton sont lus depuis les variables d'environnement
+  `POCKETBASE_URL` et `POCKETBASE_BOT_TOKEN`, déclarées dans `.env.example`.
+  Le jeton n'apparaît jamais dans `repr`, un message d'erreur ou un journal.
 - Variable manquante ou vide : `ConfigurationManquante`, dont le message
-  nomme la ou les variables, jamais leurs valeurs. Authentification refusée :
-  `AuthentificationRefusee`. Les deux sont levées par
-  `connecter_depuis_environnement()` (fabrique), à appeler au démarrage
-  d'une application pour qu'elle s'arrête avec un message explicite, sans
-  afficher le mot de passe.
-- Le jeton d'authentification est renouvelé automatiquement **avant** son
-  expiration (champ `exp` du JWT, marge de 60 s) : avec un jeton expiré,
-  PocketBase ne renvoie pas 401 sur une liste mais 200 avec une liste vide,
-  car les règles d'accès filtrent tout. Un 401 éventuel déclenche une
-  ré-authentification et une seule nouvelle tentative.
+  nomme la ou les variables, jamais leurs valeurs.
+- Pourquoi contrôler le jeton : PocketBase traite une requête avec un jeton
+  expiré, invalide ou révoqué comme anonyme ; une liste renvoie 200 et zéro
+  résultat, sans erreur.
+- Au démarrage, `connecter()` (fabrique) valide le jeton, dans cet ordre :
+  1. illisible (pas un JWT, champ `exp` absent) : `JetonRefuse`, sans appel
+     au serveur ;
+  2. expiré : `JetonExpire`, dont le message donne la date d'expiration
+     (UTC), sans appel au serveur ;
+  3. `POST /api/collections/courseu_bots/auth-refresh` : 401 ou 403 (révoqué,
+     signé par une autre instance, jeton d'une autre collection) :
+     `JetonRefuse` ; injoignable ou 5xx : `DepotIndisponible`. Le jeton
+     renvoyé par le serveur n'est pas utilisé.
+- `connecter()` renvoie aussi la date d'expiration du jeton
+  (`DepotsPocketBase.expiration_jeton`) ; `expire_bientot()` est vrai à
+  moins de 7 jours (`SEUIL_EXPIRATION_PROCHE`).
+- Avant chaque requête, l'expiration est comparée à l'heure courante : jeton
+  expiré, `JetonExpire` est levée et la requête n'est pas envoyée.
+- Réponse 401 : `JetonRefuse`, sans nouvelle tentative.
+- Limite connue : un jeton révoqué en cours de fonctionnement n'est pas
+  détecté par le contrôle d'expiration ; une écriture renvoie alors 400
+  (`EcritureRefusee`) et une lecture une liste vide.
+- Le jeton n'est pas renouvelable : à son expiration, il faut en générer un
+  nouveau et redémarrer l'application. Révocation : changer le mot de passe
+  ou l'email du bot invalide tous ses jetons.
+- Génération (superutilisateur, durée en secondes, ici un an) :
+
+  ```
+  POST /api/collections/courseu_bots/impersonate/<id du bot>
+  Authorization: <jeton superutilisateur>
+  {"duration": 31536000}
+  ```
+
+  La réponse contient `token`, à placer dans `POCKETBASE_BOT_TOKEN`.
 - La collection `courseu_bots` est hors périmètre (créée et administrée
   hors de ce dépôt).
 
@@ -289,20 +315,45 @@ ListerCategories (`catalogue/application/`)
 
 ### Connexion
 
-- QUAND PocketBase est arrêté, ALORS un appel lève `DepotIndisponible`.
-- QUAND `POCKETBASE_BOT_PASSWORD` est absente, ALORS le démarrage échoue avec
-  un message qui nomme la variable manquante.
+Tests sans réseau (`tests/catalogue/test_client.py`) :
+
+- QUAND `POCKETBASE_BOT_TOKEN` est absente, ALORS `ConfigurationManquante`
+  nomme la variable.
+- QUAND la configuration est affichée (`repr`), ALORS le jeton n'y figure
+  pas.
+- QUAND le jeton n'est pas un JWT lisible, ALORS `valider_jeton` lève
+  `JetonRefuse` sans appeler le serveur.
+- QUAND le jeton est expiré, ALORS `valider_jeton` lève `JetonExpire` avec
+  la date d'expiration, sans appeler le serveur.
+- QUAND `auth-refresh` répond 401 ou 403, ALORS `JetonRefuse` est levée et
+  son message ne contient pas le jeton.
+- QUAND le jeton expire pendant le fonctionnement, ALORS la requête
+  suivante lève `JetonExpire` et n'est pas envoyée.
+- QUAND une requête reçoit 401, ALORS `JetonRefuse` est levée, sans
+  nouvelle tentative.
+
+Tests d'intégration :
+
+- QUAND PocketBase est arrêté, ALORS `connecter` lève `DepotIndisponible`.
+- QUAND `POCKETBASE_BOT_TOKEN` est absente, ALORS le démarrage échoue avec
+  un message qui nomme la variable.
+- QUAND le jeton impersonate du bot est valide, ALORS `connecter` réussit.
+- QUAND le mot de passe du bot a été changé après la génération du jeton,
+  ALORS `connecter` lève `JetonRefuse`.
+- QUAND le jeton est celui d'un superutilisateur, ou signé par une autre
+  instance, ALORS `connecter` lève `JetonRefuse`.
 
 ## Tests
 
 - Les cas d'usage sont testés avec des fakes en mémoire qui implémentent les
   ports (`tests/catalogue/`). Conversions et client HTTP sont testés sans
   réseau.
-- Les adaptateurs sont testés contre une instance PocketBase 0.23.12 locale
+- Les adaptateurs sont testés contre une instance PocketBase 0.40.6 locale
   (docker, `tests/catalogue/integration/Dockerfile`), avec les collections
   importées depuis le schéma ci-dessous. La fixture crée un superutilisateur,
   une collection `courseu_bots` minimale et un bot, avec des mots de passe
-  générés au lancement (ADR 0002), et vide les collections avant chaque test.
+  générés au lancement (ADR 0002), puis un jeton impersonate d'une heure pour
+  le bot ; elle vide les collections avant chaque test.
   Ces tests sont marqués `@pytest.mark.integration`, exclus du pre-commit, et
   se lancent avec `pytest -m integration`.
 
@@ -332,7 +383,8 @@ ListerCategories (`catalogue/application/`)
 - Les relations sont considérées comme à valeur unique ; le réglage
   `maxSelect` de PocketBase n'est pas modifié.
 
-- PocketBase 0.23 ; client HTTP `requests`, sans SDK.
+- PocketBase v0.40.6 ; client HTTP `requests`, sans SDK.
+- Authentification par jeton impersonate du bot (ADR 0006).
 
 ## Points à trancher
 
@@ -343,6 +395,7 @@ Aucun.
 - ADR 0002 : aucun secret dans les fichiers versionnés
 - ADR 0003 : règle de dépendance (Clean Architecture)
 - ADR 0005 : persistance PocketBase
+- ADR 0006 : authentification PocketBase par jeton
 
 ## Modèle de données (export PocketBase)
 

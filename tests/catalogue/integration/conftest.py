@@ -1,8 +1,9 @@
 """PocketBase jetable (docker) pour les tests d'intégration du catalogue.
 
-- Image construite depuis ./Dockerfile (PocketBase 0.23.12).
+- Image construite depuis ./Dockerfile (PocketBase 0.40.6).
 - Superutilisateur et bot créés avec des mots de passe générés au lancement :
-  aucun secret n'est écrit dans le dépôt (ADR 0002).
+  aucun secret n'est écrit dans le dépôt (ADR 0002). L'application reçoit un
+  jeton « impersonate » du bot, généré par le superutilisateur.
 - Schéma importé depuis le bloc JSON de docs/specs/catalogue.md.
 - Collection `courseu_bots` minimale, créée seulement ici (hors périmètre).
 - Collections du catalogue vidées avant chaque test.
@@ -30,7 +31,8 @@ from scrapper.catalogue.infrastructure.pocketbase.fabrique import (
 
 ICI = Path(__file__).parent
 SPEC = ICI.parents[2] / "docs" / "specs" / "catalogue.md"
-IMAGE = "scrapper-pocketbase-test:0.23.12"
+IMAGE = "scrapper-pocketbase-test:0.40.6"
+DUREE_JETON_S = 3600
 PAR_PAGE_TEST = 3  # petite page : « plus de produits qu'une page » avec peu de données
 # Ordre de vidage : d'abord ce qui référence les autres collections.
 COLLECTIONS = [
@@ -47,6 +49,41 @@ class InstancePocketBase:
     url: str
     admin: requests.Session
     bot: ConfigPocketBase = field(repr=False)
+
+    def creer_bot(self) -> str:
+        """Nouvel enregistrement de `courseu_bots` ; renvoie son id."""
+        mdp = secrets.token_urlsafe(24)
+        r = _verifier(
+            self.admin.post(
+                f"{self.url}/api/collections/courseu_bots/records",
+                json={
+                    "email": f"bot-{secrets.token_hex(4)}@test.local",
+                    "password": mdp,
+                    "passwordConfirm": mdp,
+                },
+            )
+        )
+        return str(r.json()["id"])
+
+    def jeton(self, bot_id: str, duree_s: int = DUREE_JETON_S) -> str:
+        """Jeton impersonate (non renouvelable) du bot, par le superutilisateur."""
+        r = _verifier(
+            self.admin.post(
+                f"{self.url}/api/collections/courseu_bots/impersonate/{bot_id}",
+                json={"duration": duree_s},
+            )
+        )
+        return str(r.json()["token"])
+
+    def changer_mot_de_passe(self, bot_id: str) -> None:
+        """Change le mot de passe du bot : tous ses jetons sont révoqués."""
+        mdp = secrets.token_urlsafe(24)
+        _verifier(
+            self.admin.patch(
+                f"{self.url}/api/collections/courseu_bots/records/{bot_id}",
+                json={"password": mdp, "passwordConfirm": mdp},
+            )
+        )
 
     def compter(self, collection: str) -> int:
         """Nombre d'enregistrements, vu par le superutilisateur."""
@@ -118,14 +155,10 @@ def _preparer(url: str, conteneur: str) -> InstancePocketBase:
         admin.put(f"{collections}/import", json={"collections": schema_depuis_spec()})
     )
     _verifier(admin.post(collections, json={"name": "courseu_bots", "type": "auth"}))
-    email_bot, mdp_bot = "bot@test.local", secrets.token_urlsafe(24)
-    _verifier(
-        admin.post(
-            f"{collections}/courseu_bots/records",
-            json={"email": email_bot, "password": mdp_bot, "passwordConfirm": mdp_bot},
-        )
-    )
-    return InstancePocketBase(url, admin, ConfigPocketBase(url, email_bot, mdp_bot))
+    instance = InstancePocketBase(url, admin, ConfigPocketBase(url, ""))
+    bot_id = instance.creer_bot()
+    instance.bot = ConfigPocketBase(url, instance.jeton(bot_id))
+    return instance
 
 
 @pytest.fixture(scope="session")

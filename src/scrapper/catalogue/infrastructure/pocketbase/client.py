@@ -1,10 +1,15 @@
-"""Client HTTP minimal de l'API PocketBase 0.23 (records + authentification).
+"""Client HTTP minimal de l'API PocketBase (records + validation du jeton).
 
-Renouvellement du jeton : PocketBase ne renvoie pas 401 pour un jeton expiré
-sur une liste ; les règles d'accès filtrent tout et la réponse est 200 avec
-une liste vide. Le jeton est donc renouvelé AVANT son expiration (champ `exp`
-du JWT, avec une marge), et un 401 éventuel déclenche une ré-authentification
-puis une seule nouvelle tentative.
+Authentification par jeton « impersonate » du bot, fourni par la
+configuration et non renouvelable. PocketBase traite une requête avec un
+jeton expiré, invalide ou révoqué comme anonyme : une liste renvoie 200 et
+zéro résultat, sans erreur. D'où :
+- `valider_jeton()` au démarrage : jeton lisible, pas expiré, puis accepté par
+  le serveur (`auth-refresh`, qui accepte les jetons non renouvelables depuis
+  PocketBase v0.29.0 et renvoie le même jeton) ;
+- avant chaque requête, l'expiration (champ `exp` du JWT) est comparée à
+  l'heure courante : jeton expiré, la requête n'est pas envoyée ;
+- une réponse 401 lève JetonRefuse, sans nouvelle tentative.
 """
 
 from __future__ import annotations
@@ -14,15 +19,17 @@ import binascii
 import json
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
 
 from scrapper.catalogue.infrastructure.pocketbase.config import ConfigPocketBase
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
-    AuthentificationRefusee,
     DepotIndisponible,
     EcritureRefusee,
+    JetonExpire,
+    JetonRefuse,
 )
 
 Enregistrement = dict[str, Any]  # enregistrement PocketBase brut (JSON)
@@ -30,7 +37,6 @@ Enregistrement = dict[str, Any]  # enregistrement PocketBase brut (JSON)
 COLLECTION_BOTS = "courseu_bots"
 PAR_PAGE = 500
 TIMEOUT_S = 10
-MARGE_JETON_S = 60  # renouvellement avant expiration
 HTTP_NON_AUTORISE = 401
 HTTP_INTROUVABLE = 404
 HTTP_ERREUR_SERVEUR = 500
@@ -64,32 +70,32 @@ class ClientPocketBase:
         self._session = session or requests.Session()
         self._par_page = par_page
         self._horloge = horloge
-        self._jeton: str | None = None
-        self._expiration = 0.0
+        self._expiration = expiration_jeton(config.jeton)
 
-    # --- authentification ---------------------------------------------------
+    # --- jeton ----------------------------------------------------------------
 
-    def authentifier(self) -> None:
-        chemin = f"/api/collections/{COLLECTION_BOTS}/auth-with-password"
-        identifiants = {
-            "identity": self._config.identite,
-            "password": self._config.mot_de_passe,
-        }
-        r = self._envoyer("POST", chemin, json=identifiants, avec_jeton=False)
+    def expiration(self) -> datetime:
+        """Date d'expiration du jeton, en UTC."""
+        return datetime.fromtimestamp(self._expiration, tz=timezone.utc)
+
+    def _verifier_expiration(self) -> None:
+        if self._horloge() >= self._expiration:
+            raise JetonExpire(self.expiration())
+
+    def valider_jeton(self) -> None:
+        """Contrôles du démarrage ; le premier échec lève une erreur."""
+        if self._expiration <= 0:
+            raise JetonRefuse("jeton PocketBase illisible (JWT sans champ exp)")
+        self._verifier_expiration()
+        chemin = f"/api/collections/{COLLECTION_BOTS}/auth-refresh"
+        r = self._envoyer("POST", chemin)
         if r.status_code >= HTTP_ERREUR_SERVEUR:
             raise DepotIndisponible(f"PocketBase en erreur (HTTP {r.status_code})")
         if r.status_code >= HTTP_ERREUR_CLIENT:
-            raise AuthentificationRefusee(
-                f"Authentification PocketBase refusée pour {self._config.identite!r} "
+            raise JetonRefuse(
+                f"jeton PocketBase refusé pour la collection {COLLECTION_BOTS} "
                 f"(HTTP {r.status_code})"
             )
-        self._jeton = str(r.json()["token"])
-        self._expiration = expiration_jeton(self._jeton)
-
-    def _jeton_a_renouveler(self) -> bool:
-        return (
-            self._jeton is None or self._horloge() >= self._expiration - MARGE_JETON_S
-        )
 
     # --- transport ------------------------------------------------------------
 
@@ -100,16 +106,14 @@ class ClientPocketBase:
         *,
         params: dict[str, str | int] | None = None,
         json: object = None,
-        avec_jeton: bool = True,
     ) -> requests.Response:
-        entetes = {"Authorization": self._jeton} if avec_jeton and self._jeton else {}
         try:
             return self._session.request(
                 methode,
                 self._config.url + chemin,
                 params=params,
                 json=json,
-                headers=entetes,
+                headers={"Authorization": self._config.jeton},
                 timeout=TIMEOUT_S,
             )
         except requests.RequestException as e:
@@ -126,12 +130,12 @@ class ClientPocketBase:
         json: object = None,
         accepter_404: bool = False,
     ) -> Any:
-        if self._jeton_a_renouveler():
-            self.authentifier()
+        self._verifier_expiration()
         r = self._envoyer(methode, chemin, params=params, json=json)
         if r.status_code == HTTP_NON_AUTORISE:
-            self.authentifier()
-            r = self._envoyer(methode, chemin, params=params, json=json)
+            raise JetonRefuse(
+                f"{methode} {chemin} : jeton PocketBase refusé (HTTP 401)"
+            )
         if accepter_404 and r.status_code == HTTP_INTROUVABLE:
             return None
         if r.status_code >= HTTP_ERREUR_SERVEUR:

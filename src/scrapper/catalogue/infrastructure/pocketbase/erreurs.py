@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 
 class ErreurInfrastructure(Exception):
     """Erreur technique d'accès au stockage."""
@@ -30,5 +32,16 @@ class ConfigurationManquante(ErreurInfrastructure):
     """Variable d'environnement absente ou vide."""
 
 
-class AuthentificationRefusee(ErreurInfrastructure):
-    """Identifiant ou mot de passe du bot refusé."""
+class JetonRefuse(ErreurInfrastructure):
+    """Jeton du bot illisible, ou refusé par PocketBase (révoqué, autre compte).
+
+    Le message ne contient jamais le jeton.
+    """
+
+
+class JetonExpire(ErreurInfrastructure):
+    """Jeton du bot expiré : un nouveau jeton doit être généré."""
+
+    def __init__(self, expiration: datetime) -> None:
+        super().__init__(f"jeton PocketBase expiré le {expiration:%Y-%m-%d %H:%M} UTC")
+        self.expiration = expiration

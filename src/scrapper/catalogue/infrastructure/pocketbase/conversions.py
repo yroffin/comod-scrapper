@@ -1,6 +1,6 @@
 """Conversions enregistrement PocketBase ↔ domaine.
 
-Particularités de PocketBase 0.23 prises en compte :
+Particularités de PocketBase (0.23 à 0.40) prises en compte :
 - texte, date, select et relation vides valent "" (jamais null) → None ;
 - nombre vide vaut 0 ; bool vide vaut false ;
 - dates au format « 2026-12-10 10:00:00.123Z », précision milliseconde ;

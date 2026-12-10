@@ -7,8 +7,9 @@ Seul module qui connaît toutes les implémentations concrètes.
   fichier de src/ change). Le rechargement de NiceGUI réexécute le script de
   départ ; il ne fonctionne donc pas depuis la commande installée.
 
-La connexion à PocketBase se fait au démarrage ; en cas d'échec, un message
-est écrit sur la sortie d'erreur et le processus s'arrête (code 1).
+La connexion à PocketBase (jeton du bot) se fait au démarrage ; en cas
+d'échec, un message est écrit sur la sortie d'erreur et le processus s'arrête
+(code 1). Un jeton qui expire bientôt donne un avertissement, sans arrêt.
 Les tests n'exécutent pas ce module : ils appellent `enregistrer_pages` avec
 un dépôt factice (tests/app_factice.py).
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from nicegui import ui
@@ -24,11 +26,15 @@ from nicegui import ui
 from scrapper.catalogue.application.lister_categories import ListerCategories
 from scrapper.catalogue.infrastructure.pocketbase.config import lire_config
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
-    AuthentificationRefusee,
     ConfigurationManquante,
     DepotIndisponible,
+    JetonExpire,
+    JetonRefuse,
 )
-from scrapper.catalogue.infrastructure.pocketbase.fabrique import connecter
+from scrapper.catalogue.infrastructure.pocketbase.fabrique import (
+    connecter,
+    expire_bientot,
+)
 from scrapper.catalogue.infrastructure.ui import catalogue
 from scrapper.ui.infrastructure.ui import accueil
 from scrapper.ui.infrastructure.ui.entete import entete
@@ -44,19 +50,27 @@ class ConnexionImpossible(Exception):
 
 
 def connecter_catalogue() -> ListerCategories:
-    """Connexion PocketBase depuis l'environnement ; message sans mot de passe."""
+    """Connexion PocketBase depuis l'environnement ; messages sans le jeton."""
     try:
         config = lire_config()
     except ConfigurationManquante as e:
         raise ConnexionImpossible(str(e)) from e
     try:
         depots = connecter(config)
-    except AuthentificationRefusee as e:
-        raise ConnexionImpossible(f"identifiants refusés ({e})") from e
+    except JetonRefuse as e:
+        raise ConnexionImpossible(f"jeton refusé ({e})") from e
+    except JetonExpire as e:
+        raise ConnexionImpossible(str(e)) from e
     except DepotIndisponible as e:
         raise ConnexionImpossible(
             f"serveur injoignable ou en erreur à {config.url} ({e})"
         ) from e
+    if expire_bientot(depots.expiration_jeton, datetime.now(timezone.utc)):
+        print(
+            "Attention : le jeton PocketBase expire le "
+            f"{depots.expiration_jeton:%Y-%m-%d %H:%M} UTC",
+            file=sys.stderr,
+        )
     return ListerCategories(depots.categories)
 
 

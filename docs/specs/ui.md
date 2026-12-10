@@ -20,18 +20,20 @@ décrit le comportement réel.
 ### Connexion à PocketBase
 
 - Les deux commandes se connectent à PocketBase au démarrage, avant de
-  lancer NiceGUI (variables `POCKETBASE_URL`, `POCKETBASE_BOT_IDENTITY`,
-  `POCKETBASE_BOT_PASSWORD`, voir docs/specs/catalogue.md).
+  lancer NiceGUI (variables `POCKETBASE_URL` et `POCKETBASE_BOT_TOKEN`, voir
+  docs/specs/catalogue.md, « Connexion et sécurité »).
 - En cas d'échec, le message « Erreur : connexion à PocketBase
   impossible : … » est écrit sur la sortie d'erreur et le processus
   s'arrête avec le code 1, sans lancer NiceGUI. Le message nomme la cause,
-  jamais le mot de passe :
+  jamais le jeton :
   - variable absente ou vide : noms des variables manquantes ;
-  - authentification refusée : « identifiants refusés » et l'identifiant
-    du bot ;
+  - jeton illisible ou refusé par le serveur : « jeton refusé » ;
+  - jeton expiré : « jeton PocketBase expiré le <date> UTC » ;
   - serveur injoignable ou en erreur : l'URL essayée.
-- PocketBase devenu injoignable après le démarrage : l'erreur n'est pas
-  masquée (ADR 0004).
+- Jeton qui expire dans moins de 7 jours : « Attention : le jeton PocketBase
+  expire le <date> UTC » sur la sortie d'erreur, et l'interface démarre.
+- PocketBase devenu injoignable, ou jeton expiré, après le démarrage :
+  l'erreur n'est pas masquée (ADR 0004).
 
 ## En-tête (commun à toutes les pages)
 
@@ -119,10 +121,14 @@ lui-même n'est pas testé automatiquement.
 
 Démarrage (`tests/ui/test_demarrage.py`, sans PocketBase réel) :
 
-- QUAND une variable `POCKETBASE_*` est absente, ALORS le démarrage affiche
+- QUAND `POCKETBASE_BOT_TOKEN` est absente, ALORS le démarrage affiche
   son nom et s'arrête avec le code 1, sans lancer NiceGUI.
-- QUAND l'authentification est refusée, ALORS le démarrage affiche
-  « identifiants refusés », sans le mot de passe, et s'arrête avec le
-  code 1.
+- QUAND le jeton est refusé, ALORS le démarrage affiche « jeton refusé »,
+  sans le jeton, et s'arrête avec le code 1.
+- QUAND le jeton est expiré, ALORS le démarrage affiche « jeton PocketBase
+  expiré le » suivi de la date, sans le jeton, et s'arrête avec le code 1.
+- QUAND le jeton expire dans 3 jours, ALORS le démarrage affiche
+  l'avertissement avec la date et NiceGUI est lancé ; à 30 jours, aucun
+  avertissement.
 - QUAND PocketBase est injoignable, ALORS le démarrage affiche l'URL
   essayée et s'arrête avec le code 1.

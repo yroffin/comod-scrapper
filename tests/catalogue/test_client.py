@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import base64
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -15,21 +15,17 @@ from scrapper.catalogue.infrastructure.pocketbase.config import (
     lire_config,
 )
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import (
-    AuthentificationRefusee,
     ConfigurationManquante,
     DepotIndisponible,
     EcritureRefusee,
+    JetonExpire,
+    JetonRefuse,
 )
+from tests.catalogue.jetons import jeton_factice
 
-MDP = "valeur-de-test"  # noqa: S105 - valeur factice, jamais envoyée à un vrai serveur
-CONFIG = ConfigPocketBase("http://pb.test", "bot@test", MDP)
-
-
-def jeton(exp: float) -> str:
-    charge = (
-        base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
-    )
-    return f"entete.{charge}.signature"
+EXP = 10_000  # expiration (epoch) du jeton de test
+JETON = jeton_factice(EXP)
+CONFIG = ConfigPocketBase("http://pb.test", JETON)
 
 
 def reponse(statut: int, corps: object = None) -> requests.Response:
@@ -60,8 +56,8 @@ class FausseSession(requests.Session):
         return suivante
 
 
-def auth(exp: float = 10_000) -> requests.Response:
-    return reponse(200, {"token": jeton(exp)})
+def refresh_ok() -> requests.Response:
+    return reponse(200, {"token": JETON})
 
 
 def liste(*ids: str) -> requests.Response:
@@ -69,36 +65,104 @@ def liste(*ids: str) -> requests.Response:
 
 
 def client(
-    *reponses: requests.Response | Exception, maintenant: float = 0
+    *reponses: requests.Response | Exception,
+    maintenant: float = 0,
+    config: ConfigPocketBase = CONFIG,
 ) -> tuple[ClientPocketBase, FausseSession]:
     session = FausseSession(*reponses)
     return ClientPocketBase(
-        CONFIG, session, par_page=2, horloge=lambda: maintenant
+        config, session, par_page=2, horloge=lambda: maintenant
     ), session
 
 
 # --- configuration -----------------------------------------------------------
 
 
-def test_mot_de_passe_absent_nomme_la_variable() -> None:
-    env = {"POCKETBASE_URL": "http://x", "POCKETBASE_BOT_IDENTITY": "bot"}
-    with pytest.raises(ConfigurationManquante, match="POCKETBASE_BOT_PASSWORD"):
-        lire_config(env)
+def test_jeton_absent_nomme_la_variable() -> None:
+    with pytest.raises(ConfigurationManquante, match="POCKETBASE_BOT_TOKEN"):
+        lire_config({"POCKETBASE_URL": "http://x"})
 
 
-def test_le_mot_de_passe_n_apparait_jamais() -> None:
-    env = {
-        "POCKETBASE_URL": "http://x/",
-        "POCKETBASE_BOT_IDENTITY": "bot",
-        "POCKETBASE_BOT_PASSWORD": MDP,
-    }
-    config = lire_config(env)
+def test_le_jeton_n_apparait_pas_dans_la_configuration() -> None:
+    config = lire_config({"POCKETBASE_URL": "http://x/", "POCKETBASE_BOT_TOKEN": JETON})
     assert config.url == "http://x"
-    assert MDP not in repr(config)
-    c, _ = client(reponse(400, {"message": "Failed to authenticate."}))
-    with pytest.raises(AuthentificationRefusee) as e:
-        c.authentifier()
-    assert MDP not in str(e.value)
+    assert config.jeton == JETON
+    assert JETON not in repr(config)
+
+
+# --- validation du jeton au démarrage ----------------------------------------
+
+
+def test_jeton_valide_accepte_par_le_serveur() -> None:
+    c, session = client(refresh_ok())
+    c.valider_jeton()
+    assert session.appels == [
+        ("POST", "/api/collections/courseu_bots/auth-refresh", JETON)
+    ]
+    assert c.expiration() == datetime.fromtimestamp(EXP, tz=timezone.utc)
+
+
+def test_jeton_illisible_refuse_sans_appel_serveur() -> None:
+    c, session = client(config=ConfigPocketBase("http://pb.test", "pas-un-jwt"))
+    with pytest.raises(JetonRefuse, match="illisible"):
+        c.valider_jeton()
+    assert session.appels == []
+
+
+def test_jeton_expire_refuse_sans_appel_serveur() -> None:
+    c, session = client(maintenant=EXP)
+    with pytest.raises(JetonExpire) as e:
+        c.valider_jeton()
+    assert e.value.expiration == datetime.fromtimestamp(EXP, tz=timezone.utc)
+    assert "1970-01-01 02:46 UTC" in str(e.value)
+    assert session.appels == []
+
+
+@pytest.mark.parametrize("statut", [401, 403])
+def test_jeton_refuse_par_le_serveur(statut: int) -> None:
+    c, _ = client(reponse(statut, {"message": "refusé"}))
+    with pytest.raises(JetonRefuse) as e:
+        c.valider_jeton()
+    assert JETON not in str(e.value)
+
+
+def test_validation_serveur_injoignable() -> None:
+    c, _ = client(requests.ConnectionError("refus"))
+    with pytest.raises(DepotIndisponible):
+        c.valider_jeton()
+
+
+def test_validation_serveur_en_erreur() -> None:
+    c, _ = client(reponse(503))
+    with pytest.raises(DepotIndisponible):
+        c.valider_jeton()
+
+
+# --- jeton pendant le fonctionnement -----------------------------------------
+
+
+def test_jeton_expire_en_cours_de_route_requete_non_envoyee() -> None:
+    """PocketBase renverrait 200 et une liste vide : la requête n'est pas
+    envoyée et JetonExpire est levée."""
+    c, session = client(liste("a"))
+    assert c.premier("x", "") == {"id": "a"}
+    c._horloge = lambda: EXP
+    with pytest.raises(JetonExpire):
+        c.premier("x", "")
+    assert len(session.appels) == 1
+
+
+def test_401_donne_jeton_refuse_sans_nouvelle_tentative() -> None:
+    c, session = client(reponse(401), liste("a"))
+    with pytest.raises(JetonRefuse):
+        c.premier("x", "")
+    assert len(session.appels) == 1
+
+
+def test_chaque_requete_porte_le_jeton() -> None:
+    c, session = client(liste("a"))
+    c.premier("x", "")
+    assert session.appels[0][2] == JETON
 
 
 # --- transport ---------------------------------------------------------------
@@ -107,59 +171,30 @@ def test_le_mot_de_passe_n_apparait_jamais() -> None:
 def test_injoignable_donne_depot_indisponible() -> None:
     c, _ = client(requests.ConnectionError("refus"))
     with pytest.raises(DepotIndisponible):
-        c.authentifier()
+        c.voir("x", "a" * 15)
 
 
 def test_erreur_5xx_donne_depot_indisponible() -> None:
-    c, _ = client(auth(), reponse(503))
+    c, _ = client(reponse(503))
     with pytest.raises(DepotIndisponible):
         c.voir("x", "a" * 15)
 
 
 def test_400_donne_ecriture_refusee() -> None:
-    c, _ = client(auth(), reponse(400, {"message": "Failed to create record."}))
+    c, _ = client(reponse(400, {"message": "Failed to create record."}))
     with pytest.raises(EcritureRefusee, match="Failed to create record"):
         c.creer("x", {})
 
 
 def test_404_sur_voir_donne_none() -> None:
-    c, _ = client(auth(), reponse(404, {"message": "not found"}))
+    c, _ = client(reponse(404, {"message": "not found"}))
     assert c.voir("x", "a" * 15) is None
-
-
-# --- jeton -------------------------------------------------------------------
-
-
-def test_jeton_renouvele_avant_expiration() -> None:
-    """PocketBase renvoie 200 et une liste vide pour un jeton expiré : il faut
-    donc renouveler avant l'expiration, pas attendre un 401."""
-    c, session = client(auth(exp=1000), liste("a"), auth(exp=5000), liste("b"))
-    c.authentifier()
-    c._horloge = lambda: 0
-    assert c.premier("x", "") == {"id": "a"}
-    c._horloge = lambda: 950  # dans la marge de 60 s avant expiration
-    assert c.premier("x", "") == {"id": "b"}
-    assert [a[1].rsplit("/", 1)[-1] for a in session.appels] == [
-        "auth-with-password",
-        "records",
-        "auth-with-password",
-        "records",
-    ]
-
-
-def test_401_reauthentifie_puis_une_seule_nouvelle_tentative() -> None:
-    c, session = client(auth(), reponse(401), auth(), liste("a"))
-    assert c.premier("x", "") == {"id": "a"}
-    assert len(session.appels) == 4
-    c2, _ = client(auth(), reponse(401), auth(), reponse(401))
-    with pytest.raises(EcritureRefusee):
-        c2.premier("x", "")
 
 
 # --- pagination --------------------------------------------------------------
 
 
 def test_lister_parcourt_toutes_les_pages() -> None:
-    c, session = client(auth(), liste("a", "b"), liste("c", "d"), liste("e"))
+    c, session = client(liste("a", "b"), liste("c", "d"), liste("e"))
     assert [r["id"] for r in c.lister("x")] == ["a", "b", "c", "d", "e"]
-    assert len(session.appels) == 4
+    assert len(session.appels) == 3

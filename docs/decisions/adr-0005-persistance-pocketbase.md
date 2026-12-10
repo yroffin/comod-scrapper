@@ -1,6 +1,6 @@
 # ADR 0005 — Persistance du catalogue dans PocketBase
 
-- Statut : Accepté
+- Statut : Accepté ; authentification remplacée par l'ADR 0006
 - Date : 2026-12-10
 
 ## Contexte
@@ -13,7 +13,7 @@ stockage.
 
 ## Décision
 
-- Les données du catalogue sont stockées dans **PocketBase 0.23**, via son
+- Les données du catalogue sont stockées dans **PocketBase** (v0.40.6 depuis l'ADR 0006), via son
   API REST.
 - L'accès passe uniquement par les ports (Protocol) de
   `catalogue/domain/ports.py` ; l'implémentation vit dans
@@ -24,9 +24,10 @@ stockage.
   (authentification, liste, lecture, création, modification).
 - L'application s'authentifie comme un enregistrement de la collection auth
   `courseu_bots` ; les identifiants viennent de l'environnement (ADR 0002).
+  Remplacé par l'ADR 0006 : jeton impersonate du bot, plus de mot de passe.
 - Le schéma de référence est le bloc JSON de `docs/specs/catalogue.md` ;
   les tests d'intégration l'importent dans un PocketBase jetable (docker,
-  version figée 0.23.12).
+  version figée, 0.40.6 aujourd'hui).
 
 ## Conséquences
 
@@ -34,8 +35,8 @@ stockage.
   de booléen « vide » (0 / false), textes et dates vides en `""`, dates à la
   milliseconde, un nombre obligatoire refuse 0.
 - Avec un jeton expiré, une liste renvoie 200 et zéro résultat (les règles
-  d'accès filtrent) au lieu de 401 : le jeton doit être renouvelé avant son
-  expiration.
+  d'accès filtrent) au lieu de 401 : le jeton doit être contrôlé avant
+  usage (voir ADR 0006).
 - Aucune suppression via l'API (`deleteRule = null`) : les tests vident les
   collections en superutilisateur.
 - Changer de stockage (par exemple PostgreSQL) ne touche que

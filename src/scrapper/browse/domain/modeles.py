@@ -39,5 +39,5 @@ class PageRayon:
     libelle_rayon: str | None = None
 
 
-class Bloque(RuntimeError):  # noqa: N818 - nom fixé par la spec
+class Bloque(RuntimeError):
     """Le site refuse le client (protection anti-bot). Rien n'est contourné."""

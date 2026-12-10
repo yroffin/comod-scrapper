@@ -1,0 +1,977 @@
+# Spec — Catalogue Super U : accès aux données (fonctionnalité `catalogue`)
+
+## Rôle
+
+Donner à l'application un accès typé aux données du catalogue stockées dans
+PocketBase (magasins, catégories, produits, relevés de prix, collectes),
+sans que le reste du code connaisse PocketBase.
+
+## Emplacement
+
+Fonctionnalité `src/scrapper/catalogue/` (ADR 0003) :
+
+- `domain/` : entités, valeurs, ports (Protocol), erreurs.
+- `application/` : cas d'usage.
+- `infrastructure/pocketbase/` : adaptateurs qui implémentent les ports
+  (`client`, `conversions`, `depots`, `config`, `erreurs`, `fabrique`).
+- `infrastructure/horloge.py` : horloge système.
+
+Persistance : PocketBase 0.23 (ADR 0005).
+
+## Vocabulaire et correspondance
+
+| Domaine        | Collection PocketBase  | Identité métier         |
+|----------------|------------------------|-------------------------|
+| Magasin        | courseu_stores         | `store_id`              |
+| Categorie      | courseu_categories     | `slug`                  |
+| Produit        | courseu_products       | `product_id`            |
+| ReleveDePrix   | courseu_prices         | aucune (append-only)    |
+| Collecte       | courseu_scrape_runs    | identifiant opaque      |
+
+Les identifiants techniques PocketBase (`id` à 15 caractères) ne sortent pas
+de l'adaptateur. Le domaine désigne un magasin, une catégorie ou un produit
+par son identité métier ; l'adaptateur résout les relations.
+Une collecte est désignée par un `CollecteId` opaque fourni par l'adaptateur.
+
+## Modèle du domaine
+
+- Magasin : store_id (obligatoire) ; nom, slug, ville.
+- Categorie : slug (obligatoire) ; nom, slug du parent.
+- Produit : product_id, slug de catégorie (obligatoires) ; ean, nom, marque,
+  url d'image, mode de prix, première vue, dernière vue.
+- ReleveDePrix : product_id, store_id, prix, date du relevé (obligatoires) ;
+  promo (texte libre), disponible, CollecteId.
+- Collecte : CollecteId, slug de la catégorie collectée, début (obligatoires) ;
+  fin, nombre de pages, nombre de produits, statut.
+
+### Correspondance des valeurs énumérées
+
+| Domaine                  | PocketBase                          |
+|--------------------------|-------------------------------------|
+| ModeDePrix.A_LA_PIECE    | unit_label : `à la pièce`           |
+| ModeDePrix.AU_KILO       | unit_label : `prix au kilo`         |
+| StatutCollecte.OK        | status : `ok`                       |
+| StatutCollecte.BLOQUE    | status : `bloqué`                   |
+| StatutCollecte.ERREUR    | status : `erreur`                   |
+| StatutCollecte.EN_COURS  | `ended_at` vide (pas de valeur PB)  |
+
+### Règles de valeur
+
+- Les prix sont des `Decimal` à 2 décimales, jamais des float dans le domaine.
+  Un prix doit être strictement positif (PocketBase refuse 0 sur un champ
+  nombre obligatoire) ; sinon `ValeurInvalide`. Lecture : arrondi à 2
+  décimales (ROUND_HALF_UP).
+- Le prix d'un relevé s'interprète selon le mode de prix de son produit :
+  prix de l'unité pour `A_LA_PIECE`, prix du kilo pour `AU_KILO`.
+- Toutes les dates sont en UTC et avec fuseau (`datetime` aware), sinon
+  `ValeurInvalide`. PocketBase stocke à la milliseconde : l'adaptateur
+  tronque les dates à la milliseconde à l'écriture.
+- Les entités sont immuables (`@dataclass(frozen=True)`).
+
+### Erreurs
+
+Toutes les erreurs du domaine héritent de `DomainError`
+(`src/scrapper/shared/erreurs.py`).
+
+- `ReferenceInconnue` (domaine) : une entité référencée n'existe pas.
+- `TransitionInvalide` (domaine) : `terminer` avec le statut `EN_COURS`.
+- `ValeurInvalide` (domaine) : identité ou catégorie vide, prix ≤ 0 ou à
+  plus de 2 décimales, date sans fuseau UTC.
+- `DonneeInvalide` (infrastructure) : donnée PocketBase non convertible
+  vers le domaine.
+- `DepotIndisponible` (infrastructure) : PocketBase injoignable ou en erreur.
+- `EcritureRefusee` (infrastructure) : PocketBase refuse la requête
+  (400 validation, 403 droits).
+- `ConfigurationManquante`, `AuthentificationRefusee` (infrastructure) :
+  voir « Connexion et sécurité ».
+
+Les erreurs d'infrastructure héritent de `ErreurInfrastructure`
+(`catalogue/infrastructure/pocketbase/erreurs.py`), et non de `DomainError`.
+
+## Ports (opérations disponibles)
+
+MagasinRepository
+
+- `get(store_id) -> Magasin | None`
+- `enregistrer(magasin)` : crée ou met à jour selon `store_id`.
+
+CategorieRepository
+
+- `get(slug) -> Categorie | None`
+- `lister() -> list[Categorie]`
+- `enregistrer(categorie)` : crée ou met à jour selon `slug`.
+
+ProduitRepository
+
+- `get(product_id) -> Produit | None`
+- `lister_par_categorie(slug) -> list[Produit]`
+- `enregistrer(produit)` : crée ou met à jour selon `product_id`.
+- `compter() -> int`
+
+PrixRepository
+
+- `ajouter(releve)` : ajoute toujours un nouveau relevé, ne modifie jamais
+  un relevé existant.
+- `dernier(product_id, store_id) -> ReleveDePrix | None`
+- `historique(product_id, store_id) -> list[ReleveDePrix]`, du plus récent
+  au plus ancien.
+
+CollecteRepository
+
+- `demarrer(slug_categorie, debut) -> CollecteId` : `ended_at` vide,
+  statut vide côté PocketBase, `EN_COURS` côté domaine.
+- `terminer(id, fin, pages, nb_produits, statut)` : statut parmi
+  `OK`, `BLOQUE`, `ERREUR` ; `EN_COURS` est refusé.
+- `abandonner(id, fin)` : statut `ERREUR`, compteurs laissés vides.
+- `non_terminees() -> list[Collecte]` : toutes les collectes sans `ended_at`.
+- `derniere_terminee() -> Collecte | None`
+- `en_cours() -> Collecte | None` : la plus récente des collectes non
+  terminées.
+- `recentes(limite) -> list[Collecte]`, de la plus récente à la plus ancienne
+  (date de début).
+
+`terminer` et `abandonner` sur une collecte inconnue lèvent
+`ReferenceInconnue`.
+
+Aucune opération de suppression (cohérent avec `deleteRule = null`).
+
+## Cas d'usage
+
+DemarrerCollecte (`catalogue/application/`)
+
+- Reçoit `CollecteRepository`, `CategorieRepository` et une `Horloge`.
+- Une seule collecte peut être en cours à la fois.
+- La catégorie est vérifiée en premier : inconnue, `ReferenceInconnue` est
+  levée et rien n'est modifié (aucune orpheline abandonnée).
+- Au démarrage, toute collecte sans `ended_at` est considérée comme
+  orpheline (arrêt brutal du scraper) : elle est abandonnée avec
+  `fin` = date de démarrage de la nouvelle collecte.
+- La nouvelle collecte est ensuite démarrée.
+- La règle vit dans le cas d'usage, pas dans l'adaptateur : le dépôt
+  fournit les opérations, le cas d'usage décide.
+
+## Règles de comportement
+
+- `enregistrer(produit)` sur un produit existant conserve sa `première vue`
+  d'origine et met à jour tous les autres champs, dont `dernière vue`. Si
+  l'enregistrement existant n'a pas de `première vue`, celle du produit
+  enregistré est prise.
+- Les références sont vérifiées avant toute écriture ; si l'une n'existe pas,
+  `ReferenceInconnue` est levée et rien n'est écrit :
+  - catégorie d'un produit ;
+  - produit, magasin et collecte (si renseignée) d'un relevé de prix ;
+  - parent d'une catégorie ;
+  - catégorie d'une collecte (une catégorie doit être enregistrée avant
+    d'être collectée).
+- Une collecte est `EN_COURS` tant que `ended_at` est vide. Une collecte
+  terminée (`ended_at` rempli) sans `status` lève `DonneeInvalide`.
+- PocketBase n'a pas de nombre vide (0) ni de booléen vide (false). Les
+  compteurs d'une collecte valent `None` quand elle est en cours, ou quand
+  elle est `ERREUR` avec ses deux compteurs à 0 (collecte abandonnée) ;
+  une collecte terminée en erreur après 0 page et 0 produit est donc lue
+  comme abandonnée. `disponible` est un booléen, jamais `None`.
+- Textes, dates, select et relations vides valent `""` dans PocketBase et
+  `None` dans le domaine.
+- Les doublons de relevés (même produit, même magasin, même collecte) sont
+  tolérés : `historique` les renvoie tels quels, sans dédoublonner.
+- Les listes renvoient toujours tous les résultats : l'adaptateur parcourt
+  toutes les pages de l'API PocketBase.
+- Toutes les relations sont traitées comme à valeur unique. Si PocketBase
+  renvoie plusieurs valeurs pour une relation, l'adaptateur lève
+  `DonneeInvalide`.
+- Une valeur PocketBase inconnue pour un champ select (mode de prix, statut)
+  lève `DonneeInvalide` avec le nom du champ et la valeur reçue.
+  Les champs obligatoires sont garantis par PocketBase ; l'adaptateur ne
+  les revérifie pas.
+- PocketBase injoignable ou réponse 5xx : `DepotIndisponible`.
+- Réponse 400 ou 403 : `EcritureRefusee` (message PocketBase, sans jeton).
+- `historique` et `dernier` trient par `scraped_at` décroissant, puis par
+  date de création ; un produit ou un magasin inconnu donne `[]` / `None`.
+
+## Connexion et sécurité (ADR 0002)
+
+- L'adaptateur s'authentifie comme un enregistrement de la collection
+  `courseu_bots`.
+- URL, identifiant et mot de passe sont lus depuis les variables
+  d'environnement `POCKETBASE_URL`, `POCKETBASE_BOT_IDENTITY`,
+  `POCKETBASE_BOT_PASSWORD`, déclarées dans `.env.example`.
+- Variable manquante ou vide : `ConfigurationManquante`, dont le message
+  nomme la ou les variables, jamais leurs valeurs. Authentification refusée :
+  `AuthentificationRefusee`. Les deux sont levées par
+  `connecter_depuis_environnement()` (fabrique), à appeler au démarrage
+  d'une application pour qu'elle s'arrête avec un message explicite, sans
+  afficher le mot de passe.
+- Le jeton d'authentification est renouvelé automatiquement **avant** son
+  expiration (champ `exp` du JWT, marge de 60 s) : avec un jeton expiré,
+  PocketBase ne renvoie pas 401 sur une liste mais 200 avec une liste vide,
+  car les règles d'accès filtrent tout. Un 401 éventuel déclenche une
+  ré-authentification et une seule nouvelle tentative.
+- La collection `courseu_bots` est hors périmètre (créée et administrée
+  hors de ce dépôt).
+
+## Critères d'acceptation
+
+### Produits
+
+- QUAND on enregistre un produit inconnu, ALORS `get(product_id)` le renvoie
+  avec ses valeurs.
+- QUAND on enregistre deux fois le même `product_id`, ALORS il n'existe qu'un
+  enregistrement, avec la `première vue` du premier enregistrement.
+- QUAND une catégorie contient plus de produits qu'une page de l'API,
+  ALORS `lister_par_categorie` les renvoie tous.
+- QUAND on enregistre un produit dont la catégorie n'existe pas, ALORS
+  `ReferenceInconnue` est levée et aucun produit n'est créé.
+- QUAND on enregistre un produit sans catégorie, ALORS l'enregistrement est
+  refusé (`ValeurInvalide` à la création du `Produit`).
+- QUAND `unit_label` vaut `prix au kilo`, ALORS le produit a le mode de prix
+  `AU_KILO`.
+- QUAND `unit_label` contient une valeur inconnue, ALORS `DonneeInvalide`
+  est levée et nomme le champ et la valeur.
+
+### Prix
+
+- QUAND on ajoute deux relevés pour le même produit et le même magasin,
+  ALORS `historique` en renvoie deux et `dernier` renvoie le plus récent.
+- QUAND on ajoute deux fois le même relevé dans une même collecte, ALORS
+  `historique` renvoie les deux.
+- QUAND un prix vaut 2,49 dans PocketBase, ALORS le domaine reçoit
+  `Decimal("2.49")`.
+- QUAND on ajoute un relevé dont le produit ou le magasin n'existe pas,
+  ALORS `ReferenceInconnue` est levée et aucun relevé n'est créé.
+
+### Collectes
+
+- QUAND on démarre une collecte sur une catégorie inconnue, ALORS
+  `ReferenceInconnue` est levée et aucune collecte n'est créée.
+- QUAND on démarre une collecte, ALORS `en_cours` la renvoie avec le statut
+  `EN_COURS`.
+- QUAND on termine cette collecte, ALORS `derniere_terminee` la renvoie avec
+  son statut et ses compteurs, et `en_cours` renvoie None.
+- QUAND on appelle `terminer` avec le statut `EN_COURS`, ALORS
+  `TransitionInvalide` est levée et la collecte n'est pas modifiée.
+- QUAND une collecte est restée sans `ended_at` et qu'on en démarre une
+  nouvelle, ALORS l'ancienne passe au statut `ERREUR` avec une `fin` égale
+  au début de la nouvelle, et seule la nouvelle est `EN_COURS`.
+- QUAND une collecte est abandonnée, ALORS ses nombres de pages et de
+  produits restent vides (`None` dans le domaine, 0 dans PocketBase).
+
+### Connexion
+
+- QUAND PocketBase est arrêté, ALORS un appel lève `DepotIndisponible`.
+- QUAND `POCKETBASE_BOT_PASSWORD` est absente, ALORS le démarrage échoue avec
+  un message qui nomme la variable manquante.
+
+## Tests
+
+- Les cas d'usage sont testés avec des fakes en mémoire qui implémentent les
+  ports (`tests/catalogue/`). Conversions et client HTTP sont testés sans
+  réseau.
+- Les adaptateurs sont testés contre une instance PocketBase 0.23.12 locale
+  (docker, `tests/catalogue/integration/Dockerfile`), avec les collections
+  importées depuis le schéma ci-dessous. La fixture crée un superutilisateur,
+  une collection `courseu_bots` minimale et un bot, avec des mots de passe
+  générés au lancement (ADR 0002), et vide les collections avant chaque test.
+  Ces tests sont marqués `@pytest.mark.integration`, exclus du pre-commit, et
+  se lancent avec `pytest -m integration`.
+
+## Hors périmètre
+
+- Transformation des données scrapées vers ce modèle (mapping) : spec à venir.
+- Écrans de consultation du catalogue.
+- Suppression ou archivage de données.
+- Modification du schéma PocketBase.
+
+## Points tranchés
+
+- `slug` (catégories) et `product_id` (produits) sont obligatoires.
+- La catégorie d'un produit et celle d'une collecte sont des relations
+  obligatoires vers `courseu_categories`.
+- L'état « en cours » d'une collecte se déduit d'un `ended_at` vide ;
+  pas de valeur dédiée dans `status`.
+- Une seule collecte à la fois ; les collectes orphelines sont abandonnées
+  (statut `ERREUR`) au démarrage de la suivante.
+- Le mode de prix (à la pièce / au kilo) est une propriété du produit,
+  pas du relevé de prix.
+- Produit, magasin, prix et date sont obligatoires sur un relevé ;
+  début et catégorie sont obligatoires sur une collecte.
+- L'historique des prix s'appuie sur l'index (product, store, scraped_at).
+- Pas d'unicité sur les relevés : les doublons sont acceptés.
+- Les relations sont considérées comme à valeur unique ; le réglage
+  `maxSelect` de PocketBase n'est pas modifié.
+
+- PocketBase 0.23 ; client HTTP `requests`, sans SDK.
+
+## Points à trancher
+
+Aucun.
+
+## Références
+
+- ADR 0002 : aucun secret dans les fichiers versionnés
+- ADR 0003 : règle de dépendance (Clean Architecture)
+- ADR 0005 : persistance PocketBase
+
+## Modèle de données (export PocketBase)
+
+Schéma des collections, importé tel quel par les tests d'intégration
+(`PUT /api/collections/import`). À tenir à jour avec l'instance réelle.
+
+```json
+[
+  {
+    "id": "pbc_3053279671",
+    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "deleteRule": null,
+    "name": "courseu_categories",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2560465762",
+        "max": 0,
+        "min": 0,
+        "name": "slug",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 0,
+        "min": 0,
+        "name": "name",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3053279671",
+        "help": "",
+        "hidden": false,
+        "id": "relation1032740943",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "parent",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_6k3xmalgll` ON `courseu_categories` (`slug`)"
+    ],
+    "system": false
+  },
+  {
+    "id": "pbc_1516667967",
+    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "deleteRule": null,
+    "name": "courseu_prices",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_1506505226",
+        "help": "",
+        "hidden": false,
+        "id": "relation3544843437",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "product",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_1504587269",
+        "help": "",
+        "hidden": false,
+        "id": "relation4283914359",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "store",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number3402113753",
+        "max": null,
+        "min": null,
+        "name": "price",
+        "onlyInt": false,
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2954074875",
+        "max": 0,
+        "min": 0,
+        "name": "promo",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "bool2777654405",
+        "name": "available",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date4201916886",
+        "max": "",
+        "min": "",
+        "name": "scraped_at",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_1292632730",
+        "help": "",
+        "hidden": false,
+        "id": "relation1349952704",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "run",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE INDEX `idx_9id1sl0nh6` ON `courseu_prices` (\n  `product`,\n  `store`,\n  `scraped_at`\n)"
+    ],
+    "system": false
+  },
+  {
+    "id": "pbc_1506505226",
+    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "deleteRule": null,
+    "name": "courseu_products",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1166304858",
+        "max": 0,
+        "min": 0,
+        "name": "product_id",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1739703904",
+        "max": 0,
+        "min": 0,
+        "name": "ean",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 0,
+        "min": 0,
+        "name": "name",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text475199832",
+        "max": 0,
+        "min": 0,
+        "name": "brand",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3053279671",
+        "help": "",
+        "hidden": false,
+        "id": "relation105650625",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "category",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "exceptDomains": [],
+        "help": "",
+        "hidden": false,
+        "id": "url2895943165",
+        "name": "image_url",
+        "onlyDomains": [],
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "url"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2241146595",
+        "maxSelect": 0,
+        "name": "unit_label",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "à la pièce",
+          "prix au kilo"
+        ]
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date1403041068",
+        "max": "",
+        "min": "",
+        "name": "first_seen",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date846843460",
+        "max": "",
+        "min": "",
+        "name": "last_seen",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_xy4vtv62rq` ON `courseu_products` (`product_id`)",
+      "CREATE INDEX `idx_2ywqsip692` ON `courseu_products` (`ean`)"
+    ],
+    "system": false
+  },
+  {
+    "id": "pbc_1292632730",
+    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "deleteRule": null,
+    "name": "courseu_scrape_runs",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date222754019",
+        "max": "",
+        "min": "",
+        "name": "started_at",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "date473765221",
+        "max": "",
+        "min": "",
+        "name": "ended_at",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number544531829",
+        "max": null,
+        "min": null,
+        "name": "pages",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number1702935218",
+        "max": null,
+        "min": null,
+        "name": "products_count",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "select2063623452",
+        "maxSelect": 0,
+        "name": "status",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "ok",
+          "bloqué",
+          "erreur"
+        ]
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3053279671",
+        "help": "",
+        "hidden": false,
+        "id": "relation105650625",
+        "maxSelect": 0,
+        "minSelect": 0,
+        "name": "category",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [],
+    "system": false
+  },
+  {
+    "id": "pbc_1504587269",
+    "listRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "viewRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "createRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "updateRule": "@request.auth.collectionName = \"courseu_bots\"",
+    "deleteRule": null,
+    "name": "courseu_stores",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "help": "",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2962401297",
+        "max": 0,
+        "min": 0,
+        "name": "store_id",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 0,
+        "min": 0,
+        "name": "name",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text2560465762",
+        "max": 0,
+        "min": 0,
+        "name": "slug",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "autogeneratePattern": "",
+        "help": "",
+        "hidden": false,
+        "id": "text760939060",
+        "max": 0,
+        "min": 0,
+        "name": "city",
+        "pattern": "",
+        "presentable": false,
+        "primaryKey": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2990389176",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3332085495",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_y1tzn31aqj` ON `courseu_stores` (`store_id`)"
+    ],
+    "system": false
+  }
+]
+```

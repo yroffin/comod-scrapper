@@ -8,10 +8,11 @@ version = "0.1.0"
 description = "Liste les produits d'un drive Coursesu (Super U) : nom, prix, disponibilité."
 requires-python = ">=3.10"
 # Versions figées dans requirements.txt
-dependencies = ["requests>=2.34", "beautifulsoup4>=4.15"]
+dependencies = ["requests>=2.34", "beautifulsoup4>=4.15", "nicegui>=4.1"]
 
 [project.scripts]
 coursesu-produits = "scrapper.browse.infrastructure.cli:main"
+scrapper-ui = "scrapper.main:main"
 
 [tool.importlinter]
 root_package = "scrapper"
@@ -21,21 +22,33 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Couches Clean Architecture"
 type = "layers"
-containers = ["scrapper.browse"]
+containers = ["scrapper.browse", "scrapper.ui"]
 layers = ["infrastructure", "application", "domain"]
 
 # Le domaine n'importe aucun framework ni aucune I/O
 [[tool.importlinter.contracts]]
 name = "Domaine sans framework"
 type = "forbidden"
-source_modules = ["scrapper.browse.domain"]
+source_modules = ["scrapper.browse.domain", "scrapper.ui.domain"]
 forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "httpx", "requests"]
+
+# NiceGUI uniquement dans infrastructure/ (ADR 0004)
+[[tool.importlinter.contracts]]
+name = "NiceGUI uniquement dans infrastructure"
+type = "forbidden"
+source_modules = [
+  "scrapper.browse.domain",
+  "scrapper.browse.application",
+  "scrapper.ui.domain",
+  "scrapper.ui.application",
+]
+forbidden_modules = ["nicegui"]
 
 # Les fonctionnalités ne s'importent pas entre elles
 [[tool.importlinter.contracts]]
 name = "Fonctionnalités indépendantes"
 type = "independence"
-modules = ["scrapper.browse"]
+modules = ["scrapper.browse", "scrapper.ui"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "N", "SIM", "RET", "C90", "PL", "UP"]
@@ -60,3 +73,7 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Fichier principal exécuté par la fixture `user` de NiceGUI
+main_file = "src/scrapper/main.py"

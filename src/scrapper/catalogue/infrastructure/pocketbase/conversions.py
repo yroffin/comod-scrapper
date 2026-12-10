@@ -189,6 +189,7 @@ def releve_depuis_pb(
         promo=texte(rec, "promo"),
         disponible=available,
         collecte=None if run is None else CollecteId(run),
+        source_ref=texte(rec, "source_ref"),
     )
 
 
@@ -209,10 +210,10 @@ def collecte_depuis_pb(rec: Enregistrement) -> Collecte:
     collecte en cours, et pour une collecte ERREUR dont les deux compteurs
     valent 0 (collecte abandonnée, option A de la spec)."""
     debut = date_depuis_pb(rec, "started_at")
-    categorie = slug_lie(rec, "category")
-    if debut is None or categorie is None:
+    magasin = relation_developpee(rec, "store")
+    if debut is None or magasin is None:
         raise DonneeInvalide(
-            "started_at/category", rec.get("id"), "champ obligatoire absent"
+            "started_at/store", rec.get("id"), "champ obligatoire absent"
         )
     fin = date_depuis_pb(rec, "ended_at")
     statut = _statut(rec, fin)
@@ -222,7 +223,7 @@ def collecte_depuis_pb(rec: Enregistrement) -> Collecte:
     )
     return Collecte(
         id=CollecteId(str(rec["id"])),
-        categorie=categorie,
+        magasin=str(magasin["store_id"]),
         debut=debut,
         fin=fin,
         pages=None if vides else pages,

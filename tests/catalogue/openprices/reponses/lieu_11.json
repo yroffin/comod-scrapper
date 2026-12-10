@@ -1,0 +1,32 @@
+{
+    "id": 11,
+    "osm_brand_logo_url": "https://raw.githubusercontent.com/openfoodfacts/brand-images/refs/heads/main/xx/stores/super-u.png",
+    "type": "OSM",
+    "osm_id": 204128538,
+    "osm_type": "WAY",
+    "osm_name": "Super U",
+    "osm_display_name": "Super U, Rue Édouard Vaillant, Capuche, Secteur 4, Grenoble, Isère, Auvergne-Rhône-Alpes, France métropolitaine, 38100, France",
+    "osm_tag_key": "shop",
+    "osm_tag_value": "supermarket",
+    "osm_tags": [
+        "diet:halal:yes"
+    ],
+    "osm_brand": "Super U",
+    "osm_address_postcode": "38100",
+    "osm_address_city": "Grenoble",
+    "osm_address_country": "France",
+    "osm_address_country_code": "FR",
+    "osm_lat": 45.1769496,
+    "osm_lon": 5.7285078,
+    "osm_version": 15,
+    "osm_version_date": "2023-12-23T11:07:02Z",
+    "website_url": null,
+    "tags": [],
+    "price_count": 2430,
+    "user_count": 4,
+    "product_count": 2003,
+    "proof_count": 653,
+    "source": null,
+    "created": "2023-12-24T10:09:56.269605Z",
+    "updated": "2026-09-16T10:06:08.691054Z"
+}

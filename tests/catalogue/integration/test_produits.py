@@ -82,7 +82,7 @@ def test_categorie_inconnue_aucun_produit_cree(
 ) -> None:
     with pytest.raises(ReferenceInconnue):
         depots.produits.enregistrer(Produit("1", "inconnue"))
-    assert pocketbase.compter("courseu_products") == 0
+    assert pocketbase.compter("catalog_products") == 0
 
 
 def test_produit_sans_categorie_refuse(
@@ -90,7 +90,7 @@ def test_produit_sans_categorie_refuse(
 ) -> None:
     with pytest.raises(ValeurInvalide):
         depots.produits.enregistrer(Produit("1", ""))
-    assert pocketbase.compter("courseu_products") == 0
+    assert pocketbase.compter("catalog_products") == 0
 
 
 def test_prix_au_kilo(depots: DepotsPocketBase) -> None:
@@ -108,7 +108,7 @@ def test_unit_label_inconnu_donnee_invalide(
     temporairement la valeur au select, puis on rétablit le schéma."""
     depots.categories.enregistrer(Categorie("sucre"))
     depots.produits.enregistrer(Produit("1", "sucre"))
-    url = f"{pocketbase.url}/api/collections/courseu_products"
+    url = f"{pocketbase.url}/api/collections/catalog_products"
     collection = pocketbase.admin.get(url).json()
     champ = next(f for f in collection["fields"] if f["name"] == "unit_label")
     origine = list(champ["values"])

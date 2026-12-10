@@ -20,6 +20,7 @@ from scrapper.catalogue.infrastructure.pocketbase.conversions import (
 from scrapper.catalogue.infrastructure.pocketbase.erreurs import DonneeInvalide
 
 CAT = {"id": "cat000000000001", "slug": "sucre", "name": "", "parent": ""}
+MAGASIN = {"id": "sto000000000001", "store_id": "s1"}
 
 
 def produit(**champs: Any) -> dict[str, Any]:
@@ -43,13 +44,13 @@ def produit(**champs: Any) -> dict[str, Any]:
 def collecte(**champs: Any) -> dict[str, Any]:
     rec = {
         "id": "run000000000001",
-        "category": CAT["id"],
+        "store": MAGASIN["id"],
         "started_at": "2026-12-10 10:00:00.000Z",
         "ended_at": "2026-12-10 10:05:00.000Z",
         "pages": 0,
         "products_count": 0,
         "status": "erreur",
-        "expand": {"category": CAT},
+        "expand": {"store": MAGASIN},
     }
     rec.update(champs)
     return rec

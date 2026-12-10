@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "comod-scrapper"
 version = "0.1.0"
-description = "Liste les produits d'un drive Coursesu (Super U) : nom, prix, disponibilité."
+description = "Catalogue et suivi des prix Super U, alimenté par Open Prices (Open Food Facts)."
 requires-python = ">=3.10"
 # Versions figées dans requirements.txt
-dependencies = ["requests>=2.34", "beautifulsoup4>=4.15", "nicegui>=4.1"]
+dependencies = ["requests>=2.34", "pydantic>=2.14", "nicegui>=4.1"]
 
 [project.scripts]
-coursesu-produits = "scrapper.browse.infrastructure.cli:main"
+scrapper-import = "scrapper.catalogue.infrastructure.cli:main"
 scrapper-ui = "scrapper.main:main"
 
 [tool.importlinter]
@@ -22,7 +22,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Couches Clean Architecture"
 type = "layers"
-containers = ["scrapper.browse", "scrapper.catalogue", "scrapper.ui"]
+containers = ["scrapper.catalogue", "scrapper.ui"]
 layers = ["infrastructure", "application", "domain"]
 
 # Le domaine n'importe aucun framework ni aucune I/O
@@ -30,7 +30,6 @@ layers = ["infrastructure", "application", "domain"]
 name = "Domaine sans framework"
 type = "forbidden"
 source_modules = [
-  "scrapper.browse.domain",
   "scrapper.catalogue.domain",
   "scrapper.ui.domain",
 ]
@@ -41,8 +40,6 @@ forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "httpx", "requests"]
 name = "NiceGUI uniquement dans infrastructure"
 type = "forbidden"
 source_modules = [
-  "scrapper.browse.domain",
-  "scrapper.browse.application",
   "scrapper.catalogue.domain",
   "scrapper.catalogue.application",
   "scrapper.ui.domain",
@@ -54,18 +51,18 @@ forbidden_modules = ["nicegui"]
 [[tool.importlinter.contracts]]
 name = "Fonctionnalités indépendantes"
 type = "independence"
-modules = ["scrapper.browse", "scrapper.catalogue", "scrapper.ui"]
+modules = ["scrapper.catalogue", "scrapper.ui"]
 
 # shared/ : types et utilitaires communs, n'importe aucune fonctionnalité (ADR 0003)
 [[tool.importlinter.contracts]]
 name = "shared indépendant des fonctionnalités"
 type = "forbidden"
 source_modules = ["scrapper.shared"]
-forbidden_modules = ["scrapper.browse", "scrapper.catalogue", "scrapper.ui"]
+forbidden_modules = ["scrapper.catalogue", "scrapper.ui"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "N", "SIM", "RET", "C90", "PL", "UP"]
-# Noms d'exception en français, fixés par les specs (Bloque, ReferenceInconnue...)
+# Noms d'exception en français, fixés par les specs (ReferenceInconnue...)
 ignore = ["N818"]
 
 [tool.ruff.lint.per-file-ignores]

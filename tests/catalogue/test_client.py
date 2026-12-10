@@ -97,7 +97,7 @@ def test_jeton_valide_accepte_par_le_serveur() -> None:
     c, session = client(refresh_ok())
     c.valider_jeton()
     assert session.appels == [
-        ("POST", "/api/collections/courseu_bots/auth-refresh", JETON)
+        ("POST", "/api/collections/catalog_bots/auth-refresh", JETON)
     ]
     assert c.expiration() == datetime.fromtimestamp(EXP, tz=timezone.utc)
 

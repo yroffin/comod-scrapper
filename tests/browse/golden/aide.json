@@ -1,8 +1,0 @@
-{
-  "stdout": "usage: coursesu-produits [-h] [--rayons] [--pages PAGES] [--magasin MAGASIN]\n                         [--csv CSV] [--json] [--produit PRODUIT]\n                         [rayon]\n\nListe les produits d'un drive Coursesu (Super U) avec nom, prix et\ndisponibilité.\n\npositional arguments:\n  rayon              slug du rayon, ex. epicerie-sucree\n\noptions:\n  -h, --help         show this help message and exit\n  --rayons           lister les rayons\n  --pages PAGES      pages de 18 produits (max 20)\n  --magasin MAGASIN  slug de la page drive\n  --csv CSV          écrire en CSV dans ce fichier\n  --json             sortie JSON\n  --produit PRODUIT  ne garder que ce produit (id), ex. 5043016\n",
-  "stderr": "",
-  "code": 0,
-  "exception": null,
-  "urls": [],
-  "fichiers": {}
-}

@@ -94,6 +94,7 @@ class ReleveDePrix:
     promo: str | None = None
     disponible: bool = False
     collecte: CollecteId | None = None
+    source_ref: str | None = None  # identifiant du prix dans la source
 
     def __post_init__(self) -> None:
         _obligatoire(self.product_id, "product_id")
@@ -108,7 +109,7 @@ class ReleveDePrix:
 @dataclass(frozen=True)
 class Collecte:
     id: CollecteId
-    categorie: str  # slug de la catégorie collectée
+    magasin: str  # store_id du magasin importé
     debut: datetime
     fin: datetime | None = None
     pages: int | None = None
@@ -116,7 +117,7 @@ class Collecte:
     statut: StatutCollecte = StatutCollecte.EN_COURS
 
     def __post_init__(self) -> None:
-        _obligatoire(self.categorie, "catégorie")
+        _obligatoire(self.magasin, "magasin")
         _utc(self.debut, "début")
         _utc(self.fin, "fin")
 
